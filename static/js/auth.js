@@ -339,10 +339,18 @@
     }
 
     // ---------- 场管理 ----------
+    /** 与后端 owner_create 保持一致：私聊按创建者，群聊按群 ID 生成场 ID。 */
+    function resolveCreatedOwnerId(method, actorId, sourceId, botId) {
+        return method === 'private'
+            ? actorId + '_' + botId
+            : sourceId + '_' + botId;
+    }
+
     function bindOwner() {
         document.getElementById('owner-form').addEventListener('submit', async e => {
             e.preventDefault();
             if (!currentActor()) { toast('请先登录', 'error'); return; }
+            const actorId = currentActor();
             const method = document.getElementById('owner-method').value.trim().toLowerCase();
             const bot_id = document.getElementById('owner-bot-id').value.trim();
             const source_id = document.getElementById('owner-source-id').value.trim();
@@ -352,7 +360,7 @@
             // owner_id 由后端按统一规则生成，这里只提交场类型与要素
             const r = await post('/api/v1/owner/create', {
                 method, bot_id, source_id: method === 'group' ? source_id : '', name,
-                actor_id: currentActor(),
+                actor_id: actorId,
             });
             if (r.status === 'success') {
                 document.getElementById('owner-form').reset();
@@ -363,6 +371,12 @@
                 if (r.data && r.data.field_token) {
                     openFieldKeyModal(r.data.owner_id, r.data.field_token);
                 }
+            } else if ((r.message || '').includes('已经有了主人')) {
+                // 已有场主时不再停留在创建错误：复用现有查看/补发接口取匙。
+                // 后端仍执行最终鉴权；仅场主本人或 admin 能取得，非场主会看到拒绝原因。
+                const ownerId = resolveCreatedOwnerId(method, actorId, source_id, bot_id);
+                toast('该场已有场主，正在获取场匙…');
+                openFieldKeyModal(ownerId);
             } else {
                 toast(r.message || '创建失败', 'error');
             }
@@ -667,23 +681,39 @@
 
     // ---------- 场级钥匙弹窗（查看 / 复制 / 重置） ----------
     let FKEY_CURRENT_OWNER = '';
+    let FKEY_REQUEST_SEQ = 0;
+
+    function setFieldKeyModalValue(value, ready) {
+        const valEl = document.getElementById('fkey-modal-value');
+        valEl.textContent = value;
+        valEl.dataset.ready = ready ? '1' : '';
+        document.getElementById('fkey-modal-copy').disabled = !ready;
+        document.getElementById('fkey-modal-reset').disabled = !ready;
+    }
 
     function openFieldKeyModal(ownerId, knownToken) {
+        const requestSeq = ++FKEY_REQUEST_SEQ;
         FKEY_CURRENT_OWNER = ownerId;
         document.getElementById('fkey-modal-owner').textContent = ownerId;
-        const valEl = document.getElementById('fkey-modal-value');
-        valEl.textContent = knownToken || '加载中…';
+        setFieldKeyModalValue(knownToken || '加载中…', !!knownToken);
         document.getElementById('fkey-modal').classList.add('show');
         if (!knownToken) {
             post('/api/v1/owner/field_key/show', { owner_id: ownerId, actor_id: currentActor() })
                 .then(r => {
+                    // 只接收最后一次打开弹窗所请求的结果，避免旧响应覆盖新场。
+                    if (requestSeq !== FKEY_REQUEST_SEQ) return;
                     if (r.status === 'success' && r.data && r.data.field_token) {
-                        valEl.textContent = r.data.field_token;
+                        setFieldKeyModalValue(r.data.field_token, true);
                     } else {
-                        valEl.textContent = r.message || '获取失败';
+                        setFieldKeyModalValue(r.message || '获取失败', false);
+                        toast(r.message || '获取场匙失败', 'error');
                     }
                 })
-                .catch(() => { valEl.textContent = '网络错误'; });
+                .catch(() => {
+                    if (requestSeq !== FKEY_REQUEST_SEQ) return;
+                    setFieldKeyModalValue('网络错误', false);
+                    toast('获取场匙失败：网络错误', 'error');
+                });
         }
     }
 
@@ -693,8 +723,10 @@
         document.getElementById('fkey-modal-close').addEventListener('click', () => modal.classList.remove('show'));
         modal.addEventListener('click', e => { if (e.target === modal) modal.classList.remove('show'); });
         document.getElementById('fkey-modal-copy').addEventListener('click', async () => {
-            const v = document.getElementById('fkey-modal-value').textContent.trim();
-            if (!v || v === '加载中…') return;
+            const valueEl = document.getElementById('fkey-modal-value');
+            if (valueEl.dataset.ready !== '1') return;
+            const v = valueEl.textContent.trim();
+            if (!v) return;
             try {
                 await navigator.clipboard.writeText(v);
                 toast('场级钥匙已复制', 'success');

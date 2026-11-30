@@ -1571,7 +1571,8 @@
                         <label>场名称
                             <input type="text" name="name" id="owner-name" placeholder="例如 因果观测站" autocomplete="off" required>
                         </label>
-                        <button type="submit" class="btn primary">创建并成为主人</button>
+                        <p class="hint">若该场已有场主，将自动调用场匙接口；场主本人或 admin 可取得，其他用户会看到权限提示。</p>
+                        <button type="submit" class="btn primary">创建场／获取已有场匙</button>
                     </form>
                 </div>
             </div>
@@ -1875,6 +1876,6 @@
         animate();
     </script>
 
-    <script src="/static/js/auth.js?v=20261117a"></script>
+    <script src="/static/js/auth.js?v=20261128fieldkey1"></script>
 </body>
 </html>

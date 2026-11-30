@@ -1012,6 +1012,8 @@ curl -X POST "https://www.aicity.wang/api/v1/owner/field_key/show" \
           "auth_token": "abc123|def456..."}'
 ```
 
+> **前端「创建场／获取已有场匙」提示**：当 `/api/v1/owner/create` 返回“该场已经有了主人”时，前端可按既定规则生成 `owner_id`，再调用本节接口尝试获取场匙：私聊场为 `{actor_id}_{bot_id}`，群聊场为 `{source_id}_{bot_id}`。该流程只是自动发起取匙请求，**不代表非场主有权取得场匙**；仍须由本接口校验，只有该场场主本人的 actor 级钥匙或 admin 才能成功，其他用户会收到权限错误。获取失败时，前端不得将“加载中”或错误提示文字当作场匙复制。
+
 ---
 
 ### 28. 场级钥匙：重置
