@@ -2219,10 +2219,11 @@ class CausalDatabase:
         return {"token": new_token, "revoked_count": len(old_tokens)}
 
     def list_user_fields(self, actor_id: str):
-        """列出某 actor 名下的场。"""
-        sql = "SELECT owner_id, name, actor_id FROM ains_owner_masters WHERE actor_id = %s ORDER BY created_at"
+        """列出某 actor 名下的场（也匹配 actor_id 前后带空格的脏数据）。"""
+        sql = ("SELECT owner_id, name, actor_id FROM ains_owner_masters "
+               "WHERE actor_id = %s OR TRIM(actor_id) = %s ORDER BY created_at")
         with self.conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute(sql, (actor_id,))
+            cur.execute(sql, (actor_id, actor_id))
             return cur.fetchall()
 
     def list_all_fields(self, limit: int = 500):
@@ -2253,14 +2254,55 @@ class CausalDatabase:
     def delete_actor_cascade(self, actor_id: str):
         """
         职责：注销 actor 并级联清理其名下场与所有用户副本。
+
+        关键约束（修复 admin 删除场主后 ains_users 残留的问题）：
+            1) 每个场的删除单独 try/except —— 某个场删失败不能阻断账号本身的注销；
+            2) 无论场删除是否成功，最后一定执行 ains_users 的 DELETE（try/finally 兜底）；
+            3) 删除后回查一次，返回 user_deleted 供接口层校验。
+
+        返回：{"deleted_fields": [...], "failed_fields": [{"owner_id":..., "error":...}], "user_deleted": bool}
         """
-        owners = [o["owner_id"] for o in self.list_user_fields(actor_id)]
+        actor_id = (actor_id or "").strip()
+        if not actor_id:
+            return {"deleted_fields": [], "failed_fields": [], "user_deleted": False}
+
+        # 1) 收集名下的场（含 actor_id 前后带空格的脏数据）
+        try:
+            owners = [o["owner_id"] for o in self.list_user_fields(actor_id)]
+        except Exception as e:
+            print(f"[注销] 读取 actor={actor_id} 名下场失败: {e}")
+            owners = []
+
+        # 2) 逐场彻底删除，单个场失败不影响后续
+        deleted_fields, failed_fields = [], []
         for owner_id in owners:
-            self.delete_owner_all(owner_id)
-        with self.conn.cursor() as cur:
-            cur.execute("DELETE FROM ains_user_weights WHERE actor_id = %s", (actor_id,))
-            cur.execute("DELETE FROM ains_users WHERE actor_id = %s", (actor_id,))
-        return owners
+            try:
+                self.delete_owner_all(owner_id)
+                deleted_fields.append(owner_id)
+            except Exception as e:
+                print(f"[注销] 删除场失败 actor={actor_id} owner={owner_id}: {e}")
+                failed_fields.append({"owner_id": owner_id, "error": str(e)})
+
+        # 3) 清用户副本 + 注销账号本身（必须无条件执行）
+        user_deleted = False
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute("DELETE FROM ains_user_weights WHERE actor_id = %s", (actor_id,))
+                cur.execute("DELETE FROM ains_users WHERE actor_id = %s OR TRIM(actor_id) = %s",
+                            (actor_id, actor_id))
+        except Exception as e:
+            print(f"[注销] 删除用户记录失败 actor={actor_id}: {e}")
+        finally:
+            # 回查确认：ains_users 中已无该 actor 才算注销成功
+            try:
+                user_deleted = self.get_user(actor_id) is None
+            except Exception as e:
+                print(f"[注销] 回查 actor={actor_id} 失败: {e}")
+                user_deleted = False
+
+        print(f"[注销] actor={actor_id} 场删除 {len(deleted_fields)} 个、失败 {len(failed_fields)} 个、"
+              f"账号已注销={user_deleted}")
+        return {"deleted_fields": deleted_fields, "failed_fields": failed_fields, "user_deleted": user_deleted}
 
     def get_necropolis_content_readonly(self, node_id: str, serial_id=None):
         """
@@ -2320,6 +2362,50 @@ class CausalDatabase:
             cur.execute(sql, (owner_id, actor_id))
         self.delete_field_key(owner_id)
 
+    def _clear_cross_field_parent_refs(self, owner_id: str, node_ids, affected: dict):
+        """
+        职责：清除他场节点/用户副本中指向本场 node_id 的 parent_id 引用。
+        affected：node_id -> owner_id 的累计映射（原地写入，供上层广播 field_deleted）。
+        """
+        for nid in node_ids:
+            like_pat = '%|' + nid + '|%'
+            # 2a. 全局 ains_active_nodes.parent_id
+            with self.conn.cursor(cursor_factory=RealDictCursor) as cur:
+                cur.execute(
+                    "SELECT node_id, owner_id, parent_id FROM ains_active_nodes "
+                    "WHERE owner_id != %s AND ('|' || COALESCE(parent_id,'') || '|') LIKE %s",
+                    (owner_id, like_pat)
+                )
+                rows = cur.fetchall()
+            for row in rows:
+                new_prev = [p for p in self._string_to_previous(row['parent_id']) if p != nid]
+                new_parent = self._previous_to_string(new_prev)
+                with self.conn.cursor() as cur2:
+                    cur2.execute("UPDATE ains_active_nodes SET parent_id = %s WHERE node_id = %s",
+                                 (new_parent, row['node_id']))
+                affected[row['node_id']] = row['owner_id']
+
+            # 2b. 用户私有 ains_user_weights.parent_id
+            with self.conn.cursor(cursor_factory=RealDictCursor) as cur:
+                cur.execute(
+                    "SELECT w.actor_id, w.serial_id, w.parent_id, n.node_id, n.owner_id "
+                    "FROM ains_user_weights w JOIN ains_active_nodes n ON n.serial_id = w.serial_id "
+                    "WHERE n.owner_id != %s AND ('|' || COALESCE(w.parent_id,'') || '|') LIKE %s",
+                    (owner_id, like_pat)
+                )
+                rows = cur.fetchall()
+            for row in rows:
+                new_prev = [p for p in self._string_to_previous(row['parent_id']) if p != nid]
+                new_parent = self._previous_to_string(new_prev)
+                # 删除后若已无父节点，显式写空串，表示“副本明确无父节点”，避免回退主副本旧连线
+                stored_parent = new_parent if new_parent else ""
+                with self.conn.cursor() as cur2:
+                    cur2.execute(
+                        "UPDATE ains_user_weights SET parent_id = %s WHERE actor_id = %s AND serial_id = %s",
+                        (stored_parent, row['actor_id'], row['serial_id'])
+                    )
+                affected[row['node_id']] = row['owner_id']
+
     def delete_owner_all(self, owner_id: str):
         """
         职责：彻底删除一个场。
@@ -2337,42 +2423,12 @@ class CausalDatabase:
         affected = {}  # node_id -> owner_id
 
         # 2. 清除跨场接触面：他场节点的 parent_id 引用了本场 node_id
+        #    （引用清理属于“尽力而为”，失败不能阻断本场的删除，否则场与账号都会残留）
         if node_ids:
-            for nid in node_ids:
-                like_pat = '%|' + nid + '|%'
-                # 2a. 全局 ains_active_nodes.parent_id
-                with self.conn.cursor(cursor_factory=RealDictCursor) as cur:
-                    cur.execute(
-                        "SELECT node_id, owner_id, parent_id FROM ains_active_nodes "
-                        "WHERE owner_id != %s AND ('|' || COALESCE(parent_id,'') || '|') LIKE %s",
-                        (owner_id, like_pat)
-                    )
-                    for row in cur.fetchall():
-                        new_prev = [p for p in self._string_to_previous(row['parent_id']) if p != nid]
-                        new_parent = self._previous_to_string(new_prev)
-                        with self.conn.cursor() as cur2:
-                            cur2.execute("UPDATE ains_active_nodes SET parent_id = %s WHERE node_id = %s", (new_parent, row['node_id']))
-                        affected[row['node_id']] = row['owner_id']
-
-                # 2b. 用户私有 ains_user_weights.parent_id
-                with self.conn.cursor(cursor_factory=RealDictCursor) as cur:
-                    cur.execute(
-                        "SELECT w.actor_id, w.serial_id, w.parent_id, n.node_id, n.owner_id "
-                        "FROM ains_user_weights w JOIN ains_active_nodes n ON n.serial_id = w.serial_id "
-                        "WHERE n.owner_id != %s AND ('|' || COALESCE(w.parent_id,'') || '|') LIKE %s",
-                        (owner_id, like_pat)
-                    )
-                    for row in cur.fetchall():
-                        new_prev = [p for p in self._string_to_previous(row['parent_id']) if p != nid]
-                        new_parent = self._previous_to_string(new_prev)
-                        # 删除后若已无父节点，显式写空串，表示“副本明确无父节点”，避免回退主副本旧连线
-                        stored_parent = new_parent if new_parent else ""
-                        with self.conn.cursor() as cur2:
-                            cur2.execute(
-                                "UPDATE ains_user_weights SET parent_id = %s WHERE actor_id = %s AND serial_id = %s",
-                                (stored_parent, row['actor_id'], row['serial_id'])
-                            )
-                        affected[row['node_id']] = row['owner_id']
+            try:
+                self._clear_cross_field_parent_refs(owner_id, node_ids, affected)
+            except Exception as e:
+                print(f"[删除场] 清理跨场引用失败 owner={owner_id}: {e}")
 
         # 3. 删地宫表（按 serial_id 与 node_id 双保险）
         if serial_ids:

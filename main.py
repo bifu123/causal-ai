@@ -2123,18 +2123,36 @@ async def startup_event():
 
 @app.post("/api/v1/auth/register")
 async def auth_register(data: dict):
-    """注册新 actor，并签发首把钥匙 token。"""
+    """注册新 actor，并签发首把钥匙 token。
+
+    说明：
+      - 重复注册必须给出明确提示（/auth 页面据此提示“该 actor 已注册”）；
+      - 任何数据库异常都转成 {"status": "error", "message": ...}，避免 500 纯文本
+        被前端误判为“无响应”。
+    """
     actor_id = (data.get("actor_id") or "").strip()
     password = data.get("password") or ""
     if not actor_id or len(password) < 6:
         return {"status": "error", "message": "actor_id 必填，密码至少 6 位"}
-    if db.get_user(actor_id):
-        return {"status": "error", "message": "该 actor 已注册"}
+    if len(actor_id) > 64:
+        return {"status": "error", "message": "actor_id 过长（最多 64 个字符）"}
+    try:
+        exists = db.get_user(actor_id)
+    except Exception as e:
+        print(f"[注册] 查询用户失败 actor={actor_id}: {e}")
+        return {"status": "error", "message": "注册失败：数据库查询异常，请稍后重试"}
+    if exists:
+        return {"status": "error", "message": f"该 actor 已注册：{actor_id}（请直接登录，或换一个 ID）"}
     token = db._new_token(actor_id)
     try:
         db.create_user(actor_id, password, token)
     except Exception as e:
-        return {"status": "error", "message": "注册失败: " + str(e)}
+        err_text = str(e)
+        print(f"[注册] 写入失败 actor={actor_id}: {err_text}")
+        # 并发注册同一 actor 时，唯一约束（ains_users.actor_id UNIQUE）会在此报冲突
+        if "duplicate key" in err_text or "unique" in err_text.lower():
+            return {"status": "error", "message": f"该 actor 已注册：{actor_id}（请直接登录，或换一个 ID）"}
+        return {"status": "error", "message": "注册失败: " + err_text}
     return {"status": "success", "message": "注册成功，首把钥匙已签发", "data": {"token": token}}
 
 
@@ -2597,9 +2615,27 @@ async def admin_delete_actor(actor_id: str, request: Request):
         return {"status": "error", "message": f"内置管理员 {actor_id} 不可注销"}
     if db.is_admin_actor(actor_id) and db.count_admins() <= 1:
         return {"status": "error", "message": "不能删除最后一个 admin"}
-    owners = db.delete_actor_cascade(actor_id)
-    print(f"[admin] {access.actor_id} delete-actor {actor_id} (fields={owners})")
-    return {"status": "success", "message": f"已注销 {actor_id}", "data": {"deleted_fields": owners}}
+    try:
+        result = db.delete_actor_cascade(actor_id)
+    except Exception as e:
+        print(f"[admin] 注销 {actor_id} 异常: {e}")
+        return {"status": "error", "message": f"注销失败：{e}"}
+    deleted_fields = result.get("deleted_fields", [])
+    failed_fields = result.get("failed_fields", [])
+    user_deleted = bool(result.get("user_deleted"))
+    print(f"[admin] {access.actor_id} delete-actor {actor_id} "
+          f"(fields={deleted_fields}, failed={failed_fields}, user_deleted={user_deleted})")
+    if not user_deleted:
+        return {"status": "error",
+                "message": f"场已清理，但账号 {actor_id} 未能从 ains_users 注销，请检查数据库连接后重试",
+                "data": result}
+    if failed_fields:
+        names = "、".join(f["owner_id"] for f in failed_fields)
+        return {"status": "success",
+                "message": f"已注销 {actor_id}（场 {len(deleted_fields)} 个已删除，{names} 删除失败）",
+                "data": result}
+    return {"status": "success", "message": f"已注销 {actor_id}",
+            "data": {"deleted_fields": deleted_fields}}
 
 
 @app.get("/api/v1/admin/owners")

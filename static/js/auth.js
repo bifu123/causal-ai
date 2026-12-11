@@ -102,6 +102,30 @@
         el._t = setTimeout(() => { el.className = 'toast'; }, 2600);
     }
 
+    /**
+     * 统一解析响应：后端正常返回 JSON；若网关/框架异常返回纯文本（如 500 Internal Server Error），
+     * 直接 res.json() 会抛错并被 catch 成“网络错误”，真实原因就丢了。
+     * 这里先按 content-type 判断，非 JSON 时给出明确的 HTTP 状态提示。
+     */
+    async function parseResponse(res) {
+        const ctype = (res.headers.get('content-type') || '').toLowerCase();
+        if (ctype.includes('application/json')) {
+            try {
+                return await res.json();
+            } catch (e) {
+                return { status: 'error', message: '服务器返回数据格式异常 (HTTP ' + res.status + ')' };
+            }
+        }
+        let text = '';
+        try { text = (await res.text()).trim(); } catch (e) { text = ''; }
+        // 只保留首行，避免把整页 HTML 错误堆栈塞进提示条
+        const brief = (text.split('\n')[0] || '').slice(0, 120);
+        return {
+            status: 'error',
+            message: (res.ok ? '服务器响应异常' : '服务器错误 (HTTP ' + res.status + ')') + (brief ? '：' + brief : '')
+        };
+    }
+
     async function api(url, options) {
         try {
             const opts = Object.assign({}, options || {});
@@ -114,7 +138,7 @@
             }
             opts.referrerPolicy = 'no-referrer';
             const res = await fetch(url, opts);
-            return await res.json();
+            return await parseResponse(res);
         } catch (e) {
             return { status: 'error', message: '网络错误: ' + e.message };
         }
@@ -143,7 +167,7 @@
             });
             opts.referrerPolicy = 'no-referrer';
             const res = await fetch(url, opts);
-            return await res.json();
+            return await parseResponse(res);
         } catch (e) {
             return { status: 'error', message: '网络错误: ' + e.message };
         }
@@ -286,20 +310,38 @@
 
         document.getElementById('register-form').addEventListener('submit', async e => {
             e.preventDefault();
+            const form = e.currentTarget;
             const actor = document.getElementById('register-actor').value.trim();
             const password = document.getElementById('register-password').value;
+            const btn = form.querySelector('button[type="submit"]');
+            if (!actor) { toast('请填写 actor 身份 ID', 'error'); return; }
             if (password.length < 6) { toast('密码至少 6 位', 'error'); return; }
-            const r = await post('/api/v1/auth/register', { actor_id: actor, password });
-            if (r.status === 'success') {
-                LS.actor = actor;
-                LS.token = r.data.token || '';
-                clearFieldSession();
-                document.getElementById('register-form').reset();
-                updateStatus();
-                toast('注册成功，首把钥匙已签发', 'success');
-                refreshAll();
-            } else {
-                toast(r.message || '注册失败', 'error');
+            if (btn) { btn.disabled = true; btn.dataset.label = btn.dataset.label || btn.textContent; btn.textContent = '注册中…'; }
+            try {
+                const r = await post('/api/v1/auth/register', { actor_id: actor, password });
+                if (r.status === 'success') {
+                    LS.actor = actor;
+                    LS.token = r.data.token || '';
+                    clearFieldSession();
+                    form.reset();
+                    updateStatus();
+                    toast('注册成功，首把钥匙已签发', 'success');
+                    refreshAll();
+                } else {
+                    // 已存在时会返回“该 actor 已注册”，这里明确提示并引导去登录
+                    const msg = r.message || '注册失败';
+                    toast(msg, 'error');
+                    if (msg.indexOf('已注册') >= 0) {
+                        const loginActor = document.getElementById('login-actor');
+                        if (loginActor) loginActor.value = actor;
+                        const loginCard = document.getElementById('login-card');
+                        if (loginCard) loginCard.classList.remove('collapsed');
+                        const loginPwd = document.getElementById('login-password');
+                        if (loginPwd) loginPwd.focus();
+                    }
+                }
+            } finally {
+                if (btn) { btn.disabled = false; btn.textContent = btn.dataset.label || '注册并签发钥匙'; }
             }
         });
 
@@ -1236,6 +1278,8 @@
         if (!confirm(`请再次确认：真的要删除场主 ${actorId} 及其名下全部场吗？`)) return;
         const r = await adminPost('/api/v1/admin/actors/' + encodeURIComponent(actorId) + '/delete', {});
         toast(r.message || (r.status === 'success' ? '已注销' : '注销失败'), r.status === 'success' ? 'success' : 'error');
+        // 成功后清掉选中态，避免仍指向已被删除的场主
+        if (r.status === 'success' && ADMIN_SELECTED === actorId) ADMIN_SELECTED = null;
         refreshAdmin();
         refreshOwners();
     }

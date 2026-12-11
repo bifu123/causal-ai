@@ -1370,13 +1370,37 @@
             #owner-list .item .actions { gap: 6px; }
             #owner-list .item .actions .btn { flex: 0 1 auto; }
         }
+
+        /* ---------- toast 提示条 ----------
+           注意：auth.html 使用内联样式，未引入 static/css/auth.css，
+           因此这里必须自带 .toast 规则，否则注册/登录失败提示不可见（表现为“无响应”）。 */
+        .toast {
+            position: fixed;
+            left: 50%;
+            bottom: 26px;
+            transform: translateX(-50%) translateY(20px);
+            background: rgba(22, 24, 46, 0.95);
+            border: 1px solid rgba(56, 189, 248, 0.35);
+            color: #f1f5f9;
+            padding: 11px 18px;
+            border-radius: 12px;
+            font-size: 0.9rem;
+            line-height: 1.5;
+            opacity: 0;
+            pointer-events: none;
+            transition: all .25s ease;
+            z-index: 9999;
+            max-width: 88vw;
+        }
+        .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+        .toast.error { border-color: rgba(244, 63, 94, 0.5); color: #fda4af; }
+        .toast.success { border-color: rgba(52, 211, 153, 0.5); color: #6ee7b7; }
+    </style>
     <!-- KaTeX for formula rendering（本地文件） -->
     <link rel="stylesheet" href="/static/css/katex.min.css">
     <script src="/static/js/marked.min.js"></script>
     <script src="/static/js/katex.min.js"></script>
     <script src="/static/js/marked-katex-extension.umd.js"></script>
-
-    </style>
 </head>
 <body>
     <!-- 3D 宇宙与经纬线透视 Canvas -->
@@ -1876,6 +1900,6 @@
         animate();
     </script>
 
-    <script src="/static/js/auth.js?v=20261128fieldkey1"></script>
+    <script src="/static/js/auth.js?v=20261208fixauth"></script>
 </body>
 </html>
