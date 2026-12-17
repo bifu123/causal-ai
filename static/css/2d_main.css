@@ -837,6 +837,232 @@ header {
     color: #6b7280 !important; /* text-gray-500 */
 }
 
+/* ===== 事件叙述放大模态框（参照 3D event-tuple-modal，支持 KaTeX 渲染） ===== */
+.event-tuple-modal {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.75);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2500;
+    opacity: 1;
+    transition: opacity 0.3s;
+    backdrop-filter: blur(4px);
+}
+
+.event-tuple-modal.hidden {
+    opacity: 0;
+    pointer-events: none;
+    display: none !important;
+}
+
+.event-tuple-modal-content {
+    background: rgba(17, 24, 39, 0.95);
+    border: 1px solid rgba(75, 85, 99, 0.5);
+    border-radius: 8px;
+    width: 80vw;
+    height: 80vh;
+    max-width: 1200px;
+    max-height: 900px;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.6);
+    overflow: hidden;
+}
+
+.event-tuple-modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 16px 24px;
+    border-bottom: 1px solid rgba(75, 85, 99, 0.5);
+    background: rgba(31, 41, 55, 0.8);
+}
+
+.event-tuple-modal-header h3 {
+    margin: 0;
+    color: #60a5fa;
+    font-size: 18px;
+    font-weight: bold;
+}
+
+.event-tuple-modal-buttons {
+    display: flex;
+    gap: 12px;
+}
+
+.event-tuple-modal-button {
+    background: rgba(55, 65, 81, 0.8);
+    border: 1px solid rgba(75, 85, 99, 0.7);
+    border-radius: 4px;
+    color: #d1d5db;
+    width: 36px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.event-tuple-modal-button:hover {
+    background: rgba(75, 85, 99, 0.9);
+    color: #ffffff;
+}
+
+.event-tuple-modal-button.copy-button:hover {
+    border-color: #10b981;
+    color: #10b981;
+}
+
+.event-tuple-modal-button.close-button:hover {
+    border-color: #3b82f6;
+    color: #3b82f6;
+}
+
+.event-tuple-modal-body {
+    flex: 1;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: transparent;
+}
+
+.event-tuple-editor-textarea {
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    min-height: 400px;
+    border: none;
+    resize: none;
+}
+
+.event-tuple-modal-footer {
+    padding: 12px 24px;
+    background: rgba(31, 41, 55, 0.8);
+    border-top: 1px solid rgba(75, 85, 99, 0.5);
+    color: #9ca3af;
+    font-size: 12px;
+    text-align: center;
+}
+
+/* 覆盖 EasyMDE 样式以适应深色模态框（对齐 3D 3d_form.css） */
+.event-tuple-modal-body .EasyMDEContainer {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    border: none !important;
+}
+
+.event-tuple-modal-body .CodeMirror {
+    flex: 1;
+    border: none !important;
+    border-radius: 0 !important;
+    font-family: monospace;
+    font-size: 14px;
+    background: transparent !important;
+    color: #d1d5db !important;
+}
+
+.event-tuple-modal-body .editor-toolbar {
+    border: none !important;
+    border-bottom: 1px solid rgba(75, 85, 99, 0.5) !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    opacity: 1;
+}
+
+.event-tuple-modal-body .editor-toolbar > button {
+    color: #d1d5db !important;
+}
+
+.event-tuple-modal-body .editor-toolbar > button:hover,
+.event-tuple-modal-body .editor-toolbar > button.active {
+    background: rgba(75, 85, 99, 0.5) !important;
+    border-color: transparent !important;
+}
+
+.event-tuple-modal-body .editor-statusbar {
+    padding: 8px 12px;
+}
+
+/* KaTeX 公式在预览中的样式（与 3D 一致） */
+.editor-preview .katex-display {
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+.editor-preview pre {
+    max-width: 100%;
+    overflow-x: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.editor-preview table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+/* 移动端适配 */
+@media (max-width: 768px) {
+    .event-tuple-modal-content {
+        width: 100% !important;
+        max-width: 100% !important;
+        height: 100% !important;
+        max-height: 100% !important;
+        border-radius: 0 !important;
+        border: none !important;
+    }
+
+    .event-tuple-modal-header {
+        padding: 8px 12px;
+    }
+
+    .event-tuple-modal-header h3 {
+        font-size: 14px;
+    }
+
+    .event-tuple-modal-buttons {
+        gap: 8px;
+    }
+
+    .event-tuple-modal-button {
+        width: 28px;
+        height: 28px;
+        font-size: 12px;
+    }
+
+    .event-tuple-modal-body .editor-toolbar {
+        padding: 4px;
+        overflow-x: auto;
+        white-space: nowrap;
+        display: flex;
+        flex-wrap: nowrap;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .event-tuple-modal-body .editor-toolbar button {
+        flex-shrink: 0;
+        width: 30px;
+        height: 30px;
+        padding: 0;
+        margin: 0 2px;
+    }
+
+    .event-tuple-editor-textarea {
+        min-height: 300px;
+    }
+
+    .event-tuple-modal-footer {
+        display: none;
+    }
+}
+
 /* ===== 抽屉折叠/展开功能样式 ===== */
 .drawer-collapsed {
     transform: translateX(384px) !important; /* 向右移动一个抽屉的距离 */

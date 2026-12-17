@@ -2833,6 +2833,36 @@ function highlightSearchResultNode(nodeId) {
 // 全局存储编辑器实例
 let easyMDE = null;
 
+/**
+ * 构建 EasyMDE 配置（与 3D 视图 3d_editor.js 保持一致：
+ * 支持 KaTeX 公式渲染 + 代码高亮 + 深色主题）
+ */
+function build2dEasyMDEConfig(textareaEl, options) {
+    const opts = options || {};
+    const isMobile = window.innerWidth < 768;
+    return {
+        element: textareaEl,
+        spellChecker: false, // 禁用拼写检查（针对中文更友好）
+        autoDownloadFontAwesome: false, // 图标已本地化（/static/css/font-awesome.min.css），不再走CDN
+        autosave: { enabled: false },
+        theme: "sober",
+        minHeight: isMobile ? "200px" : "400px",
+        maxHeight: opts.maxHeight || undefined,
+        status: isMobile ? false : ["lines", "words", "cursor"],
+        renderingConfig: {
+            codeSyntaxHighlighting: true,
+            markedOptions: {
+                extensions: (window.markedKatex ? window.markedKatex({ throwOnError: false }).extensions : [])
+            }
+        },
+        placeholder: opts.placeholder || "在此输入 Markdown 内容...",
+        // 移动端精简工具栏，只保留最核心的职责
+        toolbar: isMobile
+            ? ["bold", "italic", "heading", "|", "link", "preview", "|", "guide"]
+            : ["bold", "italic", "heading", "|", "quote", "unordered-list", "ordered-list", "|", "link", "image", "|", "preview", "side-by-side", "fullscreen", "|", "guide"]
+    };
+}
+
 function initEventTupleEditor() {
     const expandBtn = document.getElementById('expand-event-tuple-btn');
     const closeBtn = document.getElementById('close-event-tuple-modal-btn');
@@ -2846,26 +2876,36 @@ function initEventTupleEditor() {
         
         // 延迟初始化 EasyMDE，确保模态框可见后再渲染，否则会导致尺寸计算错误
         if (!easyMDE) {
-            easyMDE = new EasyMDE({
-                element: document.getElementById('modal-event-tuple-editor'),
-                spellChecker: false, // 禁用拼写检查（针对中文更友好）
-                autoDownloadFontAwesome: false, // 图标已本地化（/static/css/font-awesome.min.css），不再走CDN
-                autosave: { enabled: false },
-                status: ["lines", "words", "cursor"],
-                maxHeight: "50vh",
-                // 自定义工具栏
-                toolbar: ["bold", "italic", "heading", "|", "quote", "unordered-list", "ordered-list", "|", "link", "image", "|", "preview", "side-by-side", "fullscreen", "|", "guide"]
-            });
+            const editorEl = document.getElementById('modal-event-tuple-editor');
+            try {
+                easyMDE = new EasyMDE(build2dEasyMDEConfig(editorEl, {
+                    maxHeight: "60vh",
+                    placeholder: "在此输入事件叙述 Markdown 内容（支持 KaTeX 公式）..."
+                }));
+            } catch (error) {
+                console.error('[2d_editor] EasyMDE 初始化失败:', error);
+                return;
+            }
         }
         
         // 将外层 textarea 的内容填入 Markdown 编辑器
         easyMDE.value(sourceTextarea.value);
+
+        // 等浏览器完成 DOM 渲染后刷新 CodeMirror 高度并聚焦
+        setTimeout(() => {
+            if (easyMDE && easyMDE.codemirror) {
+                easyMDE.codemirror.refresh();
+                easyMDE.codemirror.focus();
+            }
+        }, 150);
     });
 
     // 2. 关闭模态框并回写内容
     closeBtn.addEventListener('click', () => {
         // 将 Markdown 编辑器的内容覆盖回外层的 textarea
-        sourceTextarea.value = easyMDE.value();
+        if (easyMDE) {
+            sourceTextarea.value = easyMDE.value();
+        }
         
         // 触发 input 事件以确保任何绑定的监听器都能察觉到变化（可选）
         sourceTextarea.dispatchEvent(new Event('input', { bubbles: true }));
@@ -2875,7 +2915,7 @@ function initEventTupleEditor() {
 
     // 3. 复制内容功能
     copyBtn.addEventListener('click', async () => {
-        const textToCopy = easyMDE.value();
+        const textToCopy = easyMDE ? easyMDE.value() : (sourceTextarea.value || '');
         
         // 尝试使用现代剪贴板API
         if (navigator.clipboard && navigator.clipboard.writeText) {
