@@ -93,9 +93,9 @@ function renderAccessUI() {
 
 document.addEventListener('DOMContentLoaded', () => {
     const params = new URLSearchParams(window.location.search);
-    // 星空只认 URL 参数（宪法）：不做 localStorage 兜底
-    currentActorId = params.get('actor_id') || '';
-    currentOwnerId = params.get('owner_id') || 'default';
+    // 星空只认 URL 参数（宪法）：优先采用服务端依据 URL token 裁决后的身份，不做 localStorage 兜底
+    currentActorId = window.currentActorId || params.get('actor_id') || '';
+    currentOwnerId = window.currentOwnerId || params.get('owner_id') || 'default';
     renderAccessUI();
 });
 
@@ -1881,6 +1881,11 @@ async function promoteNodeWeight(node, maxEyes = null) {
         
         if (maxEyes !== null) {
             requestData.max_eyes = maxEyes;
+        } else {
+            const slider = document.getElementById('telescope-slider');
+            if (slider && slider.value) {
+                requestData.max_eyes = parseFloat(slider.value);
+            }
         }
         
         console.log(`[权重提升] 请求数据:`, requestData);
@@ -2650,8 +2655,8 @@ function initSocketHandlers() {
     
     // 监听望远镜变焦广播
     window.socket.on('horizon_updated', (data) => {
-        const currentOwnerId = new URLSearchParams(window.location.search).get('owner_id') || 'default';
-        const currentActorId = new URLSearchParams(window.location.search).get('actor_id');
+        const currentOwnerId = window.currentOwnerId || new URLSearchParams(window.location.search).get('owner_id') || 'default';
+        const currentActorId = window.currentActorId || new URLSearchParams(window.location.search).get('actor_id');
         
         // 检查是否属于当前拥有者
         // 【核心修复】望远镜更新也可能包含当前视野中的异场节点信息。如果只按 owner_id 强行拦截，会导致
@@ -2716,6 +2721,33 @@ function initSocketHandlers() {
 
         // 4. 重绘节点（星体浮现/湮灭）
         updateHighlight();
+
+        // 5. 【势广播】服务端随视界广播的势观测结果（只发点击者个人房间，owner_id + actor_id 寻址）。
+        //    同一观测者的其他在线端（B 电脑等）据此更新仪轨，无需自己再点击；切换为非相焦点时隐藏旧仪轨。
+        if (data.shi_meta) {
+            let focalNode = null;
+            try {
+                const g = Graph ? Graph.graphData() : null;
+                if (g && Array.isArray(g.nodes)) {
+                    focalNode = g.nodes.find(n => n.node_id === data.boss_node_id || n.id === data.boss_node_id) || null;
+                }
+                if (!focalNode && typeof __lookupNode === 'function') {
+                    focalNode = __lookupNode(null, data.boss_node_id);
+                }
+            } catch (e) { focalNode = null; }
+            const effectiveBlockTag = (focalNode && focalNode.block_tag) || data.boss_block_tag || '相';
+            if (effectiveBlockTag !== '相') {
+                hideShiMeter();
+            } else {
+                const effectiveFocal = (focalNode && focalNode.block_tag === '相')
+                    ? focalNode
+                    : Object.assign({}, focalNode || {}, { node_id: data.boss_node_id, block_tag: '相' });
+                const shiVersion = beginShiObservation(effectiveFocal);
+                applyShiObservation({ status: 'success', shi: data.shi, shi_meta: data.shi_meta, data: effectiveFocal }, shiVersion);
+            }
+        } else {
+            hideShiMeter();
+        }
     });
 
     // 【广播微批去重】广播会扇出到 public/private/视角场 等多个房间，
@@ -2779,8 +2811,8 @@ function initSocketHandlers() {
 
     
     window.socket.on('node_created', (data) => {
-        const currentOwnerId = new URLSearchParams(window.location.search).get('owner_id') || 'default';
-        const currentActorId = new URLSearchParams(window.location.search).get('actor_id');
+        const currentOwnerId = window.currentOwnerId || new URLSearchParams(window.location.search).get('owner_id') || 'default';
+        const currentActorId = window.currentActorId || new URLSearchParams(window.location.search).get('actor_id');
         
         // 1. 隔离不同的 owner_id
         if (data.owner_id && data.owner_id !== currentOwnerId) return;
@@ -2839,8 +2871,8 @@ function initSocketHandlers() {
     });
 
     window.socket.on('node_deleted', (data) => {
-        const currentOwnerId = new URLSearchParams(window.location.search).get('owner_id') || 'default';
-        const currentActorId = new URLSearchParams(window.location.search).get('actor_id');
+        const currentOwnerId = window.currentOwnerId || new URLSearchParams(window.location.search).get('owner_id') || 'default';
+        const currentActorId = window.currentActorId || new URLSearchParams(window.location.search).get('actor_id');
         
         // 1. 隔离不同的 owner_id
         if (data.owner_id && data.owner_id !== currentOwnerId) return;
@@ -2855,7 +2887,7 @@ function initSocketHandlers() {
 
     // 场删除广播：本场被删则跳回 auth，他场受影响则重绘
     window.socket.on('field_deleted', (data) => {
-        const currentOwnerId = new URLSearchParams(window.location.search).get('owner_id') || 'default';
+        const currentOwnerId = window.currentOwnerId || new URLSearchParams(window.location.search).get('owner_id') || 'default';
         if (data.deleted_owner_id && data.deleted_owner_id === currentOwnerId) {
             alert('本场已被删除');
             window.location.href = '/auth';
@@ -3857,6 +3889,10 @@ function handleNodeClick(node) {
     }
     if (window.currentBotId) {
         requestData.bot_id = window.currentBotId;
+    }
+    const slider = document.getElementById('telescope-slider');
+    if (slider && slider.value) {
+        requestData.max_eyes = parseFloat(slider.value);
     }
     
     console.log(`[点击事件] 请求数据:`, requestData);
@@ -4887,6 +4923,10 @@ window.addEventListener('load', () => {
                 actor_id: window.currentActorId || '',
                 owner_id: window.currentOwnerId || 'default'
             };
+            const slider = document.getElementById('telescope-slider');
+            if (slider && slider.value) {
+                requestData.max_eyes = parseFloat(slider.value);
+            }
             
             showSelectionHint('正在扫描事件视界...');
             const shiVersion = beginShiObservation(selectedNodeObj);
@@ -5418,6 +5458,11 @@ window.addEventListener('load', () => {
             }
             if (maxEyes !== null) {
                 requestData.max_eyes = maxEyes;
+            } else {
+                const slider = document.getElementById('telescope-slider');
+                if (slider && slider.value) {
+                    requestData.max_eyes = parseFloat(slider.value);
+                }
             }
 
             console.log(`[搜索点击] 调用点击API:`, requestData);

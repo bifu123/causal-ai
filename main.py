@@ -1414,18 +1414,20 @@ async def handle_node_click(request: Request):
             # 兼容批量事件：前端可一次性处理，减少 WS 帧数与重复渲染
             await emit_nodes_updated_batch(_broadcast_batch, access.owner_id, access)
 
-        # 如果显式传递了 max_eyes，则广播 horizon_updated 事件
-        if req_max_eyes is not None:
-            horizon_data = {
-                "boss_node_id": node_id,
-                "max_eyes": max_eyes,
-                "event_horizon": event_horizon_ids,
-                "actor_id": actor_id,
-                "owner_id": owner_id
-            }
-        
-            await emit_to_actor('horizon_updated', horizon_data, actor_id, access.owner_id)
-            print(f"[点击事件] 广播 horizon_updated: max_eyes={max_eyes}, 视界节点数={len(event_horizon_ids)}")
+        # 广播 horizon_updated 事件（每次点击均同步视界与相事件势观测结果）
+        horizon_data = {
+            "boss_node_id": node_id,
+            "boss_block_tag": node.get('block_tag'),
+            "max_eyes": max_eyes,
+            "event_horizon": event_horizon_ids,
+            "actor_id": actor_id,
+            "owner_id": owner_id,
+            # 势观测结果随视界广播到点击者个人房间（owner_id + actor_id 寻址），
+            # 与 HTTP 响应同构；场房间（node_updated/nodes_updated）不带个性化势。
+            **({"shi": shi, "shi_meta": shi_meta} if (shi is not None or shi_meta is not None) else {}),
+        }
+        await emit_to_actor('horizon_updated', horizon_data, actor_id, access.owner_id)
+        print(f"[点击事件] 广播 horizon_updated: max_eyes={max_eyes}, 视界节点数={len(event_horizon_ids)}, shi={shi}")
             
         print(f"[点击事件] 完成处理，更新了 {len(updated_nodes)} 个节点")
         
