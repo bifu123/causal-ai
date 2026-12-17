@@ -3683,6 +3683,83 @@ function _isCreateModalMobile() {
     return window.innerWidth < 768;
 }
 
+// ===== 3D 视图 Markdown / KaTeX 渲染工具（与 2D 视图 2d_main.js、3d_editor.js 一致） =====
+
+let _createModalKatexExtRegistered = false;
+
+/**
+ * 获取 KaTeX Markdown 扩展（幂等注册到全局 marked）
+ * nonStandard: true 允许 $x$ 与前后文字紧贴也能识别为公式
+ */
+function _getCreateModalKatexExtensions() {
+    if (!window.markedKatex) {
+        return [];
+    }
+    const ext = window.markedKatex({ throwOnError: false, nonStandard: true }).extensions;
+    if (!_createModalKatexExtRegistered && window.marked && typeof window.marked.use === 'function') {
+        try {
+            window.marked.use({ extensions: ext });
+            _createModalKatexExtRegistered = true;
+        } catch (e) {
+            console.warn('[发起首贞] marked.use 注册 KaTeX 扩展失败，将回退到 EasyMDE 内置 marked:', e);
+        }
+    }
+    return ext;
+}
+
+/**
+ * 归一化 LaTeX 定界符：\(...\) -> $...$，\[...\] -> $$...$$
+ * 跳过围栏代码块与行内代码，避免破坏代码内容。
+ */
+function _normalizeCreateModalMathDelimiters(text) {
+    if (!text || typeof text !== 'string') {
+        return text || '';
+    }
+    const codeSlots = [];
+    let out = text;
+
+    out = out.replace(/(```[\s\S]*?```|~~~[\s\S]*?~~~)/g, (m) => {
+        codeSlots.push(m);
+        return '\u0000CODE' + (codeSlots.length - 1) + '\u0000';
+    });
+    out = out.replace(/`[^`\n]*`/g, (m) => {
+        codeSlots.push(m);
+        return '\u0000CODE' + (codeSlots.length - 1) + '\u0000';
+    });
+
+    out = out.replace(/\\\[([\s\S]*?)\\\]/g, (m, inner) => '\n$$\n' + inner.trim() + '\n$$\n');
+    out = out.replace(/\$\\\(([^\n$]+?)\\\)\$/g, (m, inner) => {
+        const body = inner.trim();
+        return body ? '$' + body + '$' : m;
+    });
+    out = out.replace(/\\\(([^\n]+?)\\\)/g, (m, inner) => {
+        const body = inner.trim();
+        if (!body) return m;
+        return '$' + body + '$';
+    });
+
+    out = out.replace(/\u0000CODE(\d+)\u0000/g, (m, idx) => codeSlots[Number(idx)] || m);
+    return out;
+}
+
+/**
+ * EasyMDE 预览渲染函数：归一化定界符后用全局 marked.parse + KaTeX 扩展渲染
+ */
+function _renderCreateModalMarkdownPreview(text) {
+    const normalized = _normalizeCreateModalMathDelimiters(text || '');
+    try {
+        if (window.marked && typeof window.marked.parse === 'function') {
+            return window.marked.parse(normalized, {
+                breaks: true,
+                gfm: true
+            });
+        }
+    } catch (e) {
+        console.warn('[发起首贞] marked.parse 渲染失败，回退到 EasyMDE 默认渲染:', e);
+    }
+    return '';
+}
+
 /**
  * 构建发起首贞/衍生节点 模态框 EasyMDE 配置
  * 复用 3d_editor.js 中的 EasyMDE 深色配置
@@ -3697,9 +3774,11 @@ function _buildCreateModalEasyMDEConfig(textareaEl, placeholder) {
         renderingConfig: {
             codeSyntaxHighlighting: true,
             markedOptions: {
-                extensions: (window.markedKatex ? window.markedKatex({ throwOnError: false }).extensions : [])
+                extensions: _getCreateModalKatexExtensions()
             }
         },
+        // 显式预览渲染：归一化定界符 + 全局 marked.parse（已注册 KaTeX 扩展）
+        previewRender: _renderCreateModalMarkdownPreview,
         theme: "sober",
         minHeight: isMobile ? "160px" : "260px",
         placeholder: placeholder || "在此输入 Markdown 内容...",

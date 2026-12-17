@@ -2834,12 +2834,111 @@ function highlightSearchResultNode(nodeId) {
 let easyMDE = null;
 
 /**
+ * 获取 KaTeX Markdown 扩展（带幂等注册到全局 marked）
+ * 参考 3D 视图（3d_editor.js）的 markedKatex({ throwOnError: false }).extensions
+ */
+let _katexExtensionsRegistered = false;
+function get2dKatexExtensions() {
+    if (!window.markedKatex) {
+        return [];
+    }
+    // nonStandard: true 允许 $x$ 与前后文字紧贴（如 "值$x$是"）也能识别为公式
+    const ext = window.markedKatex({ throwOnError: false, nonStandard: true }).extensions;
+    // 幂等注册到全局 marked，确保 marked.parse 能渲染公式
+    if (!_katexExtensionsRegistered && window.marked && typeof window.marked.use === 'function') {
+        try {
+            window.marked.use({ extensions: ext });
+            _katexExtensionsRegistered = true;
+        } catch (e) {
+            console.warn('[2d_editor] marked.use 注册 KaTeX 扩展失败，将回退到 EasyMDE 内置 marked:', e);
+        }
+    }
+    return ext;
+}
+
+/**
+ * 归一化 LaTeX 定界符：
+ *   \(...\)  ->  $...$
+ *   \[...\]  ->  $$...$$
+ * 跳过围栏代码块（``` / ~~~）与行内代码（`...`），避免破坏代码内容。
+ * 说明：markedKatex 只识别 $...$ / $$...$$，若用户使用 \(...\) / \[...\] 定界符，
+ * KaTeX 会把 \( 当作未知命令而输出 katex-error。
+ */
+function normalize2dMathDelimiters(text) {
+    if (!text || typeof text !== 'string') {
+        return text || '';
+    }
+    // 只处理行内/块级数学定界符；用「占位符」暂存代码片段，最后还原
+    const codeSlots = [];
+    let out = text;
+
+    // 1) 保护围栏代码块 ``` ... ``` 与 ~~~ ... ~~~
+    out = out.replace(/(```[\s\S]*?```|~~~[\s\S]*?~~~)/g, (m) => {
+        codeSlots.push(m);
+        return '\u0000CODE' + (codeSlots.length - 1) + '\u0000';
+    });
+    // 2) 保护行内代码 `...`（不处理转义反引号场景，够用）
+    out = out.replace(/`[^`\n]*`/g, (m) => {
+        codeSlots.push(m);
+        return '\u0000CODE' + (codeSlots.length - 1) + '\u0000';
+    });
+
+    // 3) 块级 \[...\] -> $$...$$（前后加换行，确保 markedKatex blockRule 匹配）
+    out = out.replace(/\\\[([\s\S]*?)\\\]/g, (m, inner) => '\n$$\n' + inner.trim() + '\n$$\n');
+    // 4) 若 $...$ 内部本身写成了 \(...\)（例如 $\(x\)$），先去掉内层定界符，
+    //    避免变成 $$x$$（被误当成块级公式）
+    out = out.replace(/\$\\\(([^\n$]+?)\\\)\$/g, (m, inner) => {
+        const body = inner.trim();
+        return body ? '$' + body + '$' : m;
+    });
+    // 5) 裸行内 \(...\) -> $...$（不允许跨行、不允许空内容）
+    out = out.replace(/\\\(([^\n]+?)\\\)/g, (m, inner) => {
+        const body = inner.trim();
+        if (!body) return m;
+        return '$' + body + '$';
+    });
+
+    // 6) 还原代码片段
+    out = out.replace(/\u0000CODE(\d+)\u0000/g, (m, idx) => codeSlots[Number(idx)] || m);
+    return out;
+}
+
+// 保存最近一次 EasyMDE 实例，供 previewRender 回退使用
+let _last2dEditorInstance = null;
+
+/**
+ * EasyMDE 预览渲染函数：优先使用全局 marked.parse + KaTeX 扩展，
+ * 保证预览/并排模式中的公式（$...$ / $$...$$ / \(...\) / \[...\]）能正确渲染。
+ */
+function render2dMarkdownPreview(text) {
+    const normalized = normalize2dMathDelimiters(text || '');
+    try {
+        if (window.marked && typeof window.marked.parse === 'function') {
+            return window.marked.parse(normalized, {
+                breaks: true,
+                gfm: true
+            });
+        }
+    } catch (e) {
+        console.warn('[2d_editor] marked.parse 渲染失败，回退到 EasyMDE 默认渲染:', e);
+    }
+    // 回退：交给 EasyMDE 默认渲染（实例的 markdown() 方法）。
+    // 注意：EasyMDE 以 options.previewRender(...) 调用，this 指向 options 而非实例，
+    // 因此这里使用闭包保存的最近实例引用。
+    if (_last2dEditorInstance && typeof _last2dEditorInstance.markdown === 'function') {
+        return _last2dEditorInstance.markdown(text || '');
+    }
+    return '';
+}
+
+/**
  * 构建 EasyMDE 配置（与 3D 视图 3d_editor.js 保持一致：
  * 支持 KaTeX 公式渲染 + 代码高亮 + 深色主题）
  */
 function build2dEasyMDEConfig(textareaEl, options) {
     const opts = options || {};
     const isMobile = window.innerWidth < 768;
+    const katexExtensions = get2dKatexExtensions();
     return {
         element: textareaEl,
         spellChecker: false, // 禁用拼写检查（针对中文更友好）
@@ -2852,9 +2951,12 @@ function build2dEasyMDEConfig(textareaEl, options) {
         renderingConfig: {
             codeSyntaxHighlighting: true,
             markedOptions: {
-                extensions: (window.markedKatex ? window.markedKatex({ throwOnError: false }).extensions : [])
+                extensions: katexExtensions
             }
         },
+        // 显式预览渲染：直接使用全局 marked.parse（已注册 KaTeX 扩展），
+        // 避免 EasyMDE 内部 marked 副本对扩展支持差异导致公式不渲染
+        previewRender: render2dMarkdownPreview,
         placeholder: opts.placeholder || "在此输入 Markdown 内容...",
         // 移动端精简工具栏，只保留最核心的职责
         toolbar: isMobile
@@ -2882,6 +2984,7 @@ function initEventTupleEditor() {
                     maxHeight: "60vh",
                     placeholder: "在此输入事件叙述 Markdown 内容（支持 KaTeX 公式）..."
                 }));
+                _last2dEditorInstance = easyMDE;
             } catch (error) {
                 console.error('[2d_editor] EasyMDE 初始化失败:', error);
                 return;

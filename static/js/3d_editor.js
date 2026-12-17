@@ -15,6 +15,109 @@
         shareBtnId: 'share-event-tuple-btn'
     };
 
+    // ===== Markdown / KaTeX 渲染工具（与 2D 视图 2d_main.js 保持一致） =====
+
+    let _katexExtensionsRegistered = false;
+
+    /**
+     * 获取 KaTeX Markdown 扩展（幂等注册到全局 marked）
+     * nonStandard: true 允许 $x$ 与前后文字紧贴也能识别为公式
+     */
+    function getKatexExtensions() {
+        if (!window.markedKatex) {
+            return [];
+        }
+        const ext = window.markedKatex({ throwOnError: false, nonStandard: true }).extensions;
+        if (!_katexExtensionsRegistered && window.marked && typeof window.marked.use === 'function') {
+            try {
+                window.marked.use({ extensions: ext });
+                _katexExtensionsRegistered = true;
+            } catch (e) {
+                console.warn('[3d_editor] marked.use 注册 KaTeX 扩展失败，将回退到 EasyMDE 内置 marked:', e);
+            }
+        }
+        return ext;
+    }
+
+    /**
+     * 归一化 LaTeX 定界符：
+     *   \(...\)  ->  $...$
+     *   \[...\]  ->  $$...$$
+     * 跳过围栏代码块与行内代码，避免破坏代码内容。
+     * 说明：markedKatex 只识别 $...$ / $$...$$，若用户使用 \(...\) / \[...\] 定界符，
+     * KaTeX 会把 \( 当作未知命令而输出 katex-error。
+     */
+    function normalizeMathDelimiters(text) {
+        if (!text || typeof text !== 'string') {
+            return text || '';
+        }
+        const codeSlots = [];
+        let out = text;
+
+        // 1) 保护围栏代码块 ``` ... ``` 与 ~~~ ... ~~~
+        out = out.replace(/(```[\s\S]*?```|~~~[\s\S]*?~~~)/g, (m) => {
+            codeSlots.push(m);
+            return '\u0000CODE' + (codeSlots.length - 1) + '\u0000';
+        });
+        // 2) 保护行内代码 `...`
+        out = out.replace(/`[^`\n]*`/g, (m) => {
+            codeSlots.push(m);
+            return '\u0000CODE' + (codeSlots.length - 1) + '\u0000';
+        });
+
+        // 3) 块级 \[...\] -> $$...$$（前后加换行，确保 markedKatex blockRule 匹配）
+        out = out.replace(/\\\[([\s\S]*?)\\\]/g, (m, inner) => '\n$$\n' + inner.trim() + '\n$$\n');
+        // 4) 若 $...$ 内部本身写成了 \(...\)（例如 $\(x\)$），先去掉内层定界符，避免变成 $$x$$
+        out = out.replace(/\$\\\(([^\n$]+?)\\\)\$/g, (m, inner) => {
+            const body = inner.trim();
+            return body ? '$' + body + '$' : m;
+        });
+        // 5) 裸行内 \(...\) -> $...$
+        out = out.replace(/\\\(([^\n]+?)\\\)/g, (m, inner) => {
+            const body = inner.trim();
+            if (!body) return m;
+            return '$' + body + '$';
+        });
+
+        // 6) 还原代码片段
+        out = out.replace(/\u0000CODE(\d+)\u0000/g, (m, idx) => codeSlots[Number(idx)] || m);
+        return out;
+    }
+
+    /**
+     * EasyMDE 预览渲染函数：归一化定界符后用全局 marked.parse + KaTeX 扩展渲染
+     * 保证预览/并排模式中的公式（$...$ / $$...$$ / \(...\) / \[...\]）能正确渲染
+     */
+    function renderPreview(text) {
+        const normalized = normalizeMathDelimiters(text || '');
+        try {
+            if (window.marked && typeof window.marked.parse === 'function') {
+                return window.marked.parse(normalized, {
+                    breaks: true,
+                    gfm: true
+                });
+            }
+        } catch (e) {
+            console.warn('[3d_editor] marked.parse 渲染失败，回退到 EasyMDE 默认渲染:', e);
+        }
+        if (mdeInstance && typeof mdeInstance.markdown === 'function') {
+            return mdeInstance.markdown(text || '');
+        }
+        return '';
+    }
+
+    /**
+     * 构建 EasyMDE 渲染配置（统一 KaTeX 扩展 + 显式预览渲染）
+     */
+    function buildRenderingConfig() {
+        return {
+            codeSyntaxHighlighting: true,
+            markedOptions: {
+                extensions: getKatexExtensions()
+            }
+        };
+    }
+
     function init() {
         console.log('[3d_editor 初始化开始');
         const expandBtn = document.getElementById(CONFIG.expandBtnId);
@@ -111,14 +214,9 @@
                     spellChecker: false,
                     autoDownloadFontAwesome: false, // 确保图标正常显示
                     status: isMobile ? false : ["lines", "words"], // 手机端隐藏状态栏节省空间
-                    renderingConfig: {
-                        markedOptions: {
-                            extensions: (window.markedKatex ? window.markedKatex({ throwOnError: false }).extensions : [])
-                            
-                        },
-
-                        codeSyntaxHighlighting: true
-                    },
+                    renderingConfig: buildRenderingConfig(),
+                    // 显式预览渲染：归一化定界符 + 全局 marked.parse（已注册 KaTeX 扩展）
+                    previewRender: renderPreview,
                     theme: "sober", // 使用更清晰的主题
                     minHeight: isMobile ? "200px" : "400px", // 移动端减少最小高度
                     placeholder: "在此输入 Markdown 内容...",
@@ -197,14 +295,9 @@
                     spellChecker: false,
                     autoDownloadFontAwesome: false,
                     status: isMobile ? false : ["lines", "words"],
-                    renderingConfig: { 
-                        codeSyntaxHighlighting: true,
-                        markedOptions: {
-                            extensions: (window.markedKatex ? window.markedKatex({ throwOnError: false }).extensions : [])
-                            
-                        }
-                    },
-
+                    renderingConfig: buildRenderingConfig(),
+                    // 显式预览渲染：归一化定界符 + 全局 marked.parse（已注册 KaTeX 扩展）
+                    previewRender: renderPreview,
                     theme: "sober",
                     minHeight: isMobile ? "200px" : "400px",
                     placeholder: "（只读模式）节点事件叙述...",
