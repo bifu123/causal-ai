@@ -21,7 +21,7 @@
     <script src="/static/js/3d-force-graph.min.js"></script>
     
     <link rel="preload" href="/static/fonts/dseg7-classic-latin-700-normal.woff2?v=20261127view2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="/static/css/3d_main.css?v=20261215shi1">
+    <link rel="stylesheet" href="/static/css/3d_main.css?v=20261217modal1">
     <link rel="stylesheet" href="/static/css/3d_form.css">
     <!-- EasyMDE Markdown编辑器 -->
     <link rel="stylesheet" href="/static/css/font-awesome.min.css">
@@ -305,109 +305,128 @@
         </svg>
     </button>
 
-    <!-- 模态框：创建新节点 -->
+    <!-- 模态框：创建新节点（点击发起首贞） -->
     <div id="create-modal" class="modal modal-hidden">
-        <div class="modal-content">
-            <h3>发起首贞</h3>
-            
-            <div class="modal-form">
-                <div class="form-group">
-                    <label>卜辞（最简二元组描述）</label>
-                    <input id="modal-node-id" type="text" class="modal-input">
-                </div>
-                
-                <div class="form-group">
-                    <label>动作标签</label>
-                    <select id="modal-action-tag" class="modal-select" onchange="updateCreateBlockTagOptions()">
-                        <option value="贞" selected>贞</option>
-                        <option value="又贞">又贞</option>
-                        <option value="对贞">对贞</option>
-                    </select>
-                </div>
+        <div class="modal-content create-modal-content">
+            <div class="create-modal-header">
+                <h3>发起首贞</h3>
+            </div>
 
-                <div class="form-group">
-                    <label>因缘标签</label>
-                    <select id="modal-block-tag" class="modal-select">
-                        <option value="因" selected>因 (原因/起因)</option>
-                        <option value="相">相 (现象/状态)</option>
-                    </select>
-                    <div class="drawer-tip">孤立节点不强制动作标签，只需符合标签配套规则。</div>
-                </div>
+            <div class="create-modal-body">
+                <div class="create-modal-fields">
+                    <div class="form-group">
+                        <label>卜辞（最简二元组描述）</label>
+                        <input id="modal-node-id" type="text" class="modal-input">
+                    </div>
 
-                <div class="form-group">
-                    <label>事件叙述</label>
-                    <textarea id="modal-event-tuple" class="modal-textarea" style="min-height: 250px; resize: vertical;"></textarea>
-                </div>
-                
-                <div class="form-group" style="display: flex; align-items: center; gap: 8px;">
-                    <label style="margin-bottom: 0;">对外场开放 (is_share)</label>
-                    <input id="modal-is-share" type="checkbox" style="cursor: pointer;">
-                </div>
-                
-                <div class="form-group">
-                    <label>图片上传</label>
-                    <input id="modal-image-file" type="file" accept="image/*" class="modal-file-input">
-                    <div id="modal-image-preview" class="modal-image-preview hidden">
-                        <img id="modal-preview-img" class="modal-preview-image">
+                    <div class="form-group">
+                        <label>动作标签</label>
+                        <select id="modal-action-tag" class="modal-select" onchange="updateCreateBlockTagOptions()">
+                            <option value="贞" selected>贞</option>
+                            <option value="又贞">又贞</option>
+                            <option value="对贞">对贞</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label>因缘标签</label>
+                        <select id="modal-block-tag" class="modal-select">
+                            <option value="因" selected>因 (原因/起因)</option>
+                            <option value="相">相 (现象/状态)</option>
+                        </select>
+                        <div class="drawer-tip">孤立节点不强制动作标签，只需符合标签配套规则。</div>
+                    </div>
+
+                    <div class="form-group" style="display: flex; align-items: center; gap: 8px;">
+                        <label style="margin-bottom: 0;">对外场开放 (is_share)</label>
+                        <input id="modal-is-share" type="checkbox" style="cursor: pointer;">
+                    </div>
+
+                    <div class="form-group">
+                        <label>图片上传</label>
+                        <input id="modal-image-file" type="file" accept="image/*" class="modal-file-input">
+                        <div id="modal-image-preview" class="modal-image-preview hidden">
+                            <img id="modal-preview-img" class="modal-preview-image">
+                        </div>
                     </div>
                 </div>
+
+                <div class="create-modal-editor">
+                    <label class="create-modal-editor-label">事件叙述（Markdown 编辑器）</label>
+                    <div class="event-tuple-modal-body create-modal-editor-body">
+                        <!-- EasyMDE 编辑器容器（真实内容保存在 EasyMDE 中；同步回隐藏 textarea） -->
+                        <textarea id="create-modal-event-tuple-editor" class="event-tuple-editor-textarea"></textarea>
+                    </div>
+                    <textarea id="modal-event-tuple" class="hidden"></textarea>
+                </div>
             </div>
-            
-            <div class="modal-actions">
-                <button id="btn-cancel-create" class="btn-cancel">取消</button>
-                <button id="btn-submit-create" class="btn-submit">创建</button>
+
+            <div class="create-modal-footer">
+                <div class="modal-actions">
+                    <button id="btn-cancel-create" class="btn-cancel">取消</button>
+                    <button id="btn-submit-create" class="btn-submit">创建</button>
+                </div>
             </div>
         </div>
     </div>
 
-    <!-- 模态框：创建衍生节点 -->
+    <!-- 模态框：创建衍生节点（寻龙：又贞 / 对贞） -->
     <div id="derive-modal" class="modal modal-hidden">
-        <div class="modal-content">
-            <h3 id="derive-title">又贞</h3>
-            
-            <div class="modal-form">
-                <div class="form-group">
-                    <label>卜辞（最简二元组描述）</label>
-                    <input id="derive-node-id" type="text" class="modal-input">
-                </div>
-                
-                <div class="form-group">
-                    <label>动作标签</label>
-                    <input id="derive-action-tag" type="text" class="modal-input" readonly>
-                </div>
-                
-                <div class="form-group">
-                    <label>因缘标签</label>
-                    <select id="derive-block-tag" class="modal-select">
-                        <option value="">请选择因缘标签</option>
-                        <option value="因">因 (原因/起因)</option>
-                        <option value="相">相 (现象/状态)</option>
-                        <option value="果">果 (结果/成果)</option>
-                    </select>
-                </div>
-                
-                <div class="form-group">
-                    <label>事件叙述</label>
-                    <textarea id="derive-event-tuple" class="modal-textarea"></textarea>
-                </div>
-                
-                <div class="form-group" style="display: flex; align-items: center; gap: 8px;">
-                    <label style="margin-bottom: 0;">对外场开放 (is_share)</label>
-                    <input id="derive-is-share" type="checkbox" style="cursor: pointer;">
-                </div>
-                
-                <div class="form-group">
-                    <label>图片上传</label>
-                    <input id="derive-image-file" type="file" accept="image/*" class="modal-file-input">
-                    <div id="derive-image-preview" class="modal-image-preview hidden">
-                        <img id="derive-preview-img" class="modal-preview-image">
+        <div class="modal-content create-modal-content">
+            <div class="create-modal-header">
+                <h3 id="derive-title">又贞</h3>
+            </div>
+
+            <div class="create-modal-body">
+                <div class="create-modal-fields">
+                    <div class="form-group">
+                        <label>卜辞（最简二元组描述）</label>
+                        <input id="derive-node-id" type="text" class="modal-input">
+                    </div>
+
+                    <div class="form-group">
+                        <label>动作标签</label>
+                        <input id="derive-action-tag" type="text" class="modal-input" readonly>
+                    </div>
+
+                    <div class="form-group">
+                        <label>因缘标签</label>
+                        <select id="derive-block-tag" class="modal-select">
+                            <option value="">请选择因缘标签</option>
+                            <option value="因">因 (原因/起因)</option>
+                            <option value="相">相 (现象/状态)</option>
+                            <option value="果">果 (结果/成果)</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group" style="display: flex; align-items: center; gap: 8px;">
+                        <label style="margin-bottom: 0;">对外场开放 (is_share)</label>
+                        <input id="derive-is-share" type="checkbox" style="cursor: pointer;">
+                    </div>
+
+                    <div class="form-group">
+                        <label>图片上传</label>
+                        <input id="derive-image-file" type="file" accept="image/*" class="modal-file-input">
+                        <div id="derive-image-preview" class="modal-image-preview hidden">
+                            <img id="derive-preview-img" class="modal-preview-image">
+                        </div>
                     </div>
                 </div>
+
+                <div class="create-modal-editor">
+                    <label class="create-modal-editor-label">事件叙述（Markdown 编辑器）</label>
+                    <div class="event-tuple-modal-body create-modal-editor-body">
+                        <textarea id="derive-event-tuple-editor" class="event-tuple-editor-textarea"></textarea>
+                    </div>
+                    <textarea id="derive-event-tuple" class="hidden"></textarea>
+                </div>
             </div>
-            
-            <div class="modal-actions">
-                <button id="btn-cancel-derive" class="btn-cancel">取消</button>
-                <button id="btn-submit-derive" class="btn-submit">创建</button>
+
+            <div class="create-modal-footer">
+                <div class="modal-actions">
+                    <button id="btn-cancel-derive" class="btn-cancel">取消</button>
+                    <button id="btn-submit-derive" class="btn-submit">创建</button>
+                </div>
             </div>
         </div>
     </div>
@@ -525,6 +544,6 @@
     </script>
 
     <script src="/static/js/3d_editor.js"></script>
-    <script src="/static/js/3d_main.js?v=20261217shi2"></script>
+    <script src="/static/js/3d_main.js?v=20261217modal1"></script>
 </body>
 </html>

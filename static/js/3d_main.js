@@ -3670,6 +3670,113 @@ async function startDragonCruise() {
 
 // --- [6. 发起首贞功能] ---
 
+// 发起首贞 / 衍生节点 模态框 EasyMDE 实例缓存
+const createModalEditors = {
+    create: null,
+    derive: null
+};
+
+/**
+ * 判断是否为移动端
+ */
+function _isCreateModalMobile() {
+    return window.innerWidth < 768;
+}
+
+/**
+ * 构建发起首贞/衍生节点 模态框 EasyMDE 配置
+ * 复用 3d_editor.js 中的 EasyMDE 深色配置
+ */
+function _buildCreateModalEasyMDEConfig(textareaEl, placeholder) {
+    const isMobile = _isCreateModalMobile();
+    return {
+        element: textareaEl,
+        spellChecker: false,
+        autoDownloadFontAwesome: false,
+        status: isMobile ? false : ["lines", "words"],
+        renderingConfig: {
+            codeSyntaxHighlighting: true,
+            markedOptions: {
+                extensions: (window.markedKatex ? window.markedKatex({ throwOnError: false }).extensions : [])
+            }
+        },
+        theme: "sober",
+        minHeight: isMobile ? "160px" : "260px",
+        placeholder: placeholder || "在此输入 Markdown 内容...",
+        toolbar: isMobile
+            ? ["bold", "italic", "heading", "|", "link", "preview", "|", "guide"]
+            : ["bold", "italic", "heading", "|", "quote", "unordered-list", "ordered-list", "|", "link", "image", "|", "preview", "side-by-side", "fullscreen", "|", "guide"]
+    };
+}
+
+/**
+ * 获取（或惰性创建）指定模态框的 EasyMDE 实例
+ * @param {'create'|'derive'} key
+ * @returns {EasyMDE|null}
+ */
+function getCreateModalEditor(key) {
+    if (createModalEditors[key]) {
+        return createModalEditors[key];
+    }
+    if (typeof EasyMDE === 'undefined') {
+        console.warn('[发起首贞] EasyMDE 未加载，降级为普通 textarea');
+        return null;
+    }
+    const editorId = key === 'create' ? 'create-modal-event-tuple-editor' : 'derive-event-tuple-editor';
+    const editorEl = document.getElementById(editorId);
+    if (!editorEl) {
+        console.error('[发起首贞] 未找到编辑器元素:', editorId);
+        return null;
+    }
+    try {
+        createModalEditors[key] = new EasyMDE(_buildCreateModalEasyMDEConfig(
+            editorEl,
+            key === 'create' ? '在此输入事件叙述 Markdown 内容...' : '在此输入衍生事件叙述 Markdown 内容...'
+        ));
+        console.log('[发起首贞] EasyMDE 实例创建成功:', key);
+    } catch (error) {
+        console.error('[发起首贞] EasyMDE 初始化失败:', error);
+        createModalEditors[key] = null;
+    }
+    return createModalEditors[key];
+}
+
+/**
+ * 设置模态框编辑器内容并刷新
+ */
+function setCreateModalEditorValue(key, value) {
+    const editor = getCreateModalEditor(key);
+    if (editor) {
+        editor.value(value || '');
+    }
+}
+
+/**
+ * 打开模态框后延迟刷新 CodeMirror，保证高度正确
+ */
+function refreshCreateModalEditor(key) {
+    const editor = getCreateModalEditor(key);
+    if (!editor) return;
+    setTimeout(() => {
+        if (editor && editor.codemirror) {
+            editor.codemirror.refresh();
+            editor.codemirror.focus();
+        }
+    }, 150);
+}
+
+/**
+ * 读取编辑器当前值（若编辑器未创建，回退隐藏 textarea）
+ */
+function getCreateModalEditorValue(key, hiddenTextareaId) {
+    const editor = createModalEditors[key];
+    if (editor) {
+        return (editor.value() || '').trim();
+    }
+    const fallback = document.getElementById(hiddenTextareaId);
+    return fallback ? (fallback.value || '').trim() : '';
+}
+
 /**
  * 打开创建节点模态框
  */
@@ -3687,6 +3794,8 @@ function openCreateModal() {
         updateCreateBlockTagOptions();
         document.getElementById('modal-block-tag').value = '因';
         document.getElementById('modal-event-tuple').value = '';
+        setCreateModalEditorValue('create', '');
+        refreshCreateModalEditor('create');
         document.getElementById('modal-image-file').value = '';
         document.getElementById('modal-image-preview').classList.add('hidden');
         document.getElementById('modal-preview-img').src = '';
@@ -3733,7 +3842,10 @@ async function submitCreateNode() {
     const nodeId = document.getElementById('modal-node-id').value.trim();
     const actionTag = document.getElementById('modal-action-tag').value;
     const blockTag = document.getElementById('modal-block-tag').value;
-    const eventTuple = document.getElementById('modal-event-tuple').value.trim();
+    const eventTuple = getCreateModalEditorValue('create', 'modal-event-tuple');
+    // 同步回隐藏 textarea，保持与旧逻辑一致
+    const hiddenTupleEl = document.getElementById('modal-event-tuple');
+    if (hiddenTupleEl) hiddenTupleEl.value = eventTuple;
     const isShareField = document.getElementById('modal-is-share');
     const isShare = isShareField ? isShareField.checked : false;
     const imageFile = document.getElementById('modal-image-file').files[0];
@@ -4016,7 +4128,11 @@ function deriveNode(tag) {
     
     // 显示模态框
     modal.classList.remove('modal-hidden');
-    
+
+    // 初始化 / 清空 EasyMDE 编辑器并刷新（与发起首贞编辑器保持一致体验）
+    setCreateModalEditorValue('derive', '');
+    refreshCreateModalEditor('derive');
+
     console.log(`[寻龙] 打开${tag}模态框，基于节点: ${currentSelectedNodeId}`);
 }
 
@@ -4037,7 +4153,9 @@ function closeDeriveModal() {
 async function submitDeriveNode(tag, parentId) {
     const nodeId = document.getElementById('derive-node-id').value.trim();
     const blockTag = document.getElementById('derive-block-tag').value;
-    const eventTuple = document.getElementById('derive-event-tuple').value.trim();
+    const eventTuple = getCreateModalEditorValue('derive', 'derive-event-tuple');
+    const hiddenTupleEl = document.getElementById('derive-event-tuple');
+    if (hiddenTupleEl) hiddenTupleEl.value = eventTuple;
 
     if (blockTag && !isValidTagPair(tag, blockTag)) {
         showSelectionHint(TAG_PAIR_RULE_MESSAGE);

@@ -1967,10 +1967,175 @@ body::after {
     }
 }
 
-/* 覆盖发起首贞模态框宽度 */
-#create-modal .modal-content {
-    width: 600px;
-    max-width: 90vw;
+/* ========== 发起首贞 / 衍生节点 大模框（参照 event-tuple-modal-body） ========== */
+#create-modal .modal-content.create-modal-content,
+#derive-modal .modal-content.create-modal-content {
+    width: 86vw;
+    max-width: 1200px;
+    height: 84vh;
+    max-height: 900px;
+    padding: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+.create-modal-header {
+    flex-shrink: 0;
+    padding: 0.9rem 1.25rem;
+    border-bottom: 1px solid #374151;
+    background: rgba(31, 41, 55, 0.8);
+}
+
+#create-modal .create-modal-header h3,
+#derive-modal .create-modal-header h3 {
+    margin: 0;
+    font-size: 1.05rem;
+    line-height: 1.4;
+}
+
+.create-modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    gap: 1rem;
+    padding: 1rem 1.25rem;
+    overflow: hidden;
+}
+
+.create-modal-fields {
+    flex: 0 0 300px;
+    min-width: 240px;
+    max-width: 340px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow-y: auto;
+    padding-right: 0.25rem;
+}
+
+.create-modal-fields .modal-input,
+.create-modal-fields .modal-select {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.create-modal-editor {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.create-modal-editor-label {
+    flex-shrink: 0;
+    font-size: 12px;
+    color: #9ca3af;
+    margin-bottom: 6px;
+}
+
+.create-modal-editor-body {
+    flex: 1 1 auto !important;
+    min-height: 0;
+    padding: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+    border: 1px solid #374151;
+    border-radius: 8px;
+    background: #0f172a;
+}
+
+.create-modal-editor-body .EasyMDEContainer {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    border: none !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+}
+
+.create-modal-editor-body .CodeMirror {
+    flex: 1;
+    min-height: 180px;
+    height: auto !important;
+    border: none !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    color: #e5e7eb !important;
+}
+
+.create-modal-editor-body .editor-toolbar {
+    border: none !important;
+    border-bottom: 1px solid #374151 !important;
+    border-radius: 0 !important;
+    background: #1f2937 !important;
+}
+
+.create-modal-editor-body .editor-statusbar {
+    border-top: 1px solid #374151 !important;
+    background: #1f2937 !important;
+}
+
+.create-modal-footer {
+    flex-shrink: 0;
+    border-top: 1px solid #374151;
+    background: rgba(31, 41, 55, 0.8);
+}
+
+.create-modal-footer .modal-actions {
+    margin-top: 0;
+    padding: 0.75rem 1.25rem;
+    border-top: none;
+}
+
+@media (max-width: 768px) {
+    #create-modal .modal-content.create-modal-content,
+    #derive-modal .modal-content.create-modal-content {
+        width: 96vw;
+        max-width: 96vw;
+        height: 90vh;
+        max-height: 90vh;
+    }
+
+    .create-modal-body {
+        flex-direction: column;
+        padding: 0.75rem;
+        gap: 0.75rem;
+    }
+
+    .create-modal-fields {
+        flex: 0 0 auto;
+        max-width: none;
+        min-width: 0;
+        overflow-y: visible;
+        padding-right: 0;
+    }
+
+    .create-modal-editor {
+        flex: 1 1 55%;
+        min-height: 220px;
+    }
+}
+
+@media (max-width: 480px) {
+    #create-modal .modal-content.create-modal-content,
+    #derive-modal .modal-content.create-modal-content {
+        width: 98vw;
+        max-width: 98vw;
+        height: 94vh;
+        max-height: 94vh;
+    }
+
+    .create-modal-body {
+        padding: 0.5rem;
+    }
 }
 
 /* ========== 相事件：电子计数器 ========== */
