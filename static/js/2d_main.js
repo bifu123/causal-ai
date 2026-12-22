@@ -1646,17 +1646,12 @@ function setupParentIdFieldEvents() {
     
     if (parentIdField) {
         parentIdField.addEventListener('click', function(e) {
-            // 点击父ID文本框时，自动清空它的值
-            const originalValue = this.value;
-            console.log('父ID文本框点击，原始值:', originalValue);
-            
-            // 清空文本框
-            this.value = '';
-            console.log('父ID文本框已清空');
-            
+            // 点击父ID文本框时保留原值，进入父ID选择模式
+            console.log('父ID文本框点击，保留原值:', this.value);
+
             // 设置 is_change = false
             is_change = false;
-            console.log('父ID文本框被点击并清空，设置 is_change = false');
+            console.log('父ID文本框被点击，设置 is_change = false');
             
             // 进入父ID选择模式
             activeParentIdField = this;
@@ -1668,7 +1663,7 @@ function setupParentIdFieldEvents() {
         });
         
         parentIdField.addEventListener('focus', function() {
-            // 焦点事件不自动清空，由点击事件处理
+            // 焦点事件只记录状态，不改变父ID值
             console.log('父ID文本框获得焦点');
         });
         
@@ -1689,7 +1684,7 @@ function setupParentIdFieldEvents() {
     }
     
     // 事件叙述字段获得焦点时，不再自动设置 is_change = false
-    // 只有父ID文本框被清空时才设置 is_change = false
+    // 只有父ID文本框被点击时才设置 is_change = false
     
     // ESC键取消选择模式
     document.addEventListener('keydown', function(e) {
