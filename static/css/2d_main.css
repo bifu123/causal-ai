@@ -1139,6 +1139,32 @@ header {
 }
 
 @media (max-width: 768px) {
+    /* 抽屉以可视视口为边界，表单独立滚动，确保底部派生按钮可达。 */
+    #drawer {
+        box-sizing: border-box;
+        height: calc(100vh - 48px) !important;
+        height: calc(100dvh - 48px) !important;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+    }
+
+    #drawer > div:first-child {
+        flex: 0 0 auto;
+    }
+
+    #drawer-content {
+        box-sizing: border-box;
+        flex: 1 1 auto;
+        min-height: 0;
+        max-height: none !important;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain;
+        touch-action: pan-y;
+        padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+    }
+
     /* 显示折叠按钮 */
     #header-toggle {
         display: flex;
