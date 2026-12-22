@@ -476,16 +476,29 @@ const nodeSize = 20 + (weight * weight * 40); // 20 + (0.0 * 0.0 * 40) = 20, 20 
         shadowY: 0
     });
     
-    // 处理多父节点连接
-    if (node.previous_ids && node.previous_ids.length > 0) {
-        node.previous_ids.forEach(parentId => {
+    // 仅在载荷明确包含父节点字段时对账入边；权重等局部更新不触碰连线。
+    const hasParentLinkData = Object.prototype.hasOwnProperty.call(node, 'previous_ids') ||
+        Object.prototype.hasOwnProperty.call(node, 'previous_id');
+    if (hasParentLinkData) {
+        const parentIds = Array.isArray(node.previous_ids)
+            ? node.previous_ids
+            : (node.previous_id ? [node.previous_id] : []);
+        const expectedEdgeIds = new Set(parentIds.map(parentId => `${parentId}-${node.node_id}`));
+
+        // 删除本次更新前遗留、已不在最新父ID列表中的入边。
+        edges.get().forEach(edge => {
+            if (edge.to === node.node_id && !expectedEdgeIds.has(edge.id)) {
+                edges.remove(edge.id);
+            }
+        });
+
+        parentIds.forEach(parentId => {
             const edgeId = `${parentId}-${node.node_id}`;
-            // 边的宽度也随权重变化
             const edgeWidth = 1 + (weight * 2);
-            edges.update({ 
-                id: edgeId, 
-                from: parentId, 
-                to: node.node_id, 
+            edges.update({
+                id: edgeId,
+                from: parentId,
+                to: node.node_id,
                 label: node.action_tag,
                 width: edgeWidth,
                 color: {
@@ -493,21 +506,6 @@ const nodeSize = 20 + (weight * weight * 40); // 20 + (0.0 * 0.0 * 40) = 20, 20 
                     highlight: adjustColorBrightness('#3b82f6', brightnessFactor * 1.2)
                 }
             });
-        });
-    } else if (node.previous_id) {
-        // 向后兼容：处理单个父节点
-        const edgeId = `${node.previous_id}-${node.node_id}`;
-        const edgeWidth = 1 + (weight * 2);
-        edges.update({ 
-            id: edgeId, 
-            from: node.previous_id, 
-            to: node.node_id, 
-            label: node.action_tag,
-            width: edgeWidth,
-            color: {
-                color: adjustColorBrightness('#334155', brightnessFactor),
-                highlight: adjustColorBrightness('#3b82f6', brightnessFactor * 1.2)
-            }
         });
     }
 }
