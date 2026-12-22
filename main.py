@@ -13,6 +13,7 @@ from typing import Optional, List, Union
 
 from core.database import db
 from core.metabolism import MetabolismEngine
+from core.socket_isolation import observer_room, with_socket_route
 from core.access import resolve_access, sanitize_nodes, node_visible, is_shared, is_builtin_admin
 from core.shi import shi_enabled, shi_horizon_enabled, always_show_shi, filter_shi_horizon, observe_shi, error_shi_meta
 
@@ -1912,145 +1913,102 @@ async def create_genesis_node(node: CausalNodeRequest, request: Request):
         print(f"[API 错误] {error_msg}")
         return {"status": "error", "message": error_msg}
 
-# --- Socket.IO 房间隔离工具 ---
-# 房间约定：
-#   field:{owner_id}:public   —— 该场的共享（is_share=true）事件广播
-#   field:{owner_id}:private  —— 该场的私密事件广播（只有场主 / admin 在前端订阅）
-#   actor:{actor_id}          —— 某个观察者的个人广播（权重等个性化更新）
-
-def public_room(owner_id: str) -> str:
-    return f"field:{owner_id or 'default'}:public"
+# --- Socket.IO 房间隔离工具：唯一寻址单位是 owner_id + actor_id ---
+# 同一场的不同观测者不共享任何 Socket.IO 房间；同一组合可有多个在线端。
+SOCKET_IDENTITIES = {}
 
 
-def private_room(owner_id: str) -> str:
-    return f"field:{owner_id or 'default'}:private"
-
-
-def actor_room(actor_id: str) -> str:
-    return f"actor:{actor_id}"
+def _observer_target(access, field_owner_id, payload=None):
+    """优先采用服务端鉴权结果；没有完整组合身份时返回不可路由。"""
+    payload = payload or {}
+    owner_id = (access.owner_id if access is not None else None) or field_owner_id or payload.get('owner_id')
+    actor_id = (access.actor_id if access is not None else None) or payload.get('actor_id')
+    return owner_id, actor_id
 
 
 async def emit_nodes_updated_batch(nodes: list, field_owner_id: str, access=None):
-    """
-    职责：把一批已更新的节点用单条 nodes_updated 事件推送出去。
-
-    与 broadcast_node 的区别：broadcast_node 逐节点发送并独立判定可见性，
-    本函数只负责"把已通过可见性判定的那批节点打包成一条帧"，
-    房间集合与 broadcast_node 完全一致（public/private 焦点场 + 视角场公共房间），
-    因此不改变任何可见性语义（Memory.md §7 的 owner+actor 过滤仍由调用方保证）。
-
-    客户端收到 nodes_updated 后一次性批量更新，避免 N 条 WS 帧引发的重复渲染。
-    """
+    """批量更新只回传给产生该副本视图的 owner_id + actor_id。"""
     if not nodes:
         return
-
-    # 按"该批次里是否存在共享节点"决定房间集合：
-    # 私密节点只能进焦点场主房间，不能因为同批里有共享节点而泄漏到公共房间。
-    private_nodes = [n for n in nodes if not bool(n.get('is_share'))]
-    shared_nodes = [n for n in nodes if bool(n.get('is_share'))]
-
-    if private_nodes:
-        owner_ids = {n.get('owner_id') or field_owner_id for n in private_nodes}
-        for oid in owner_ids:
-            batch = [n for n in private_nodes if (n.get('owner_id') or field_owner_id) == oid]
-            await sm.emit('nodes_updated', batch, room=private_room(oid))
-
-    if shared_nodes:
-        # 与 broadcast_node 保持完全一致：本场 public + private + 视角场 public
-        rooms = {public_room(field_owner_id), private_room(field_owner_id)}
-        for n in shared_nodes:
-            onid = n.get('owner_id') or field_owner_id
-            rooms.add(public_room(onid))
-            rooms.add(private_room(onid))
-        for room in rooms:
-            await sm.emit('nodes_updated', shared_nodes, room=room)
+    owner_id, actor_id = _observer_target(access, field_owner_id, nodes[0])
+    room = observer_room(owner_id, actor_id)
+    if not room:
+        print('[Socket.IO隔离] nodes_updated 缺少 owner_id/actor_id，拒绝广播')
+        return
+    batch = [with_socket_route(n, owner_id, actor_id) for n in nodes]
+    await sm.emit('nodes_updated', batch, room=room)
 
 
 async def broadcast_node(event: str, node: dict, field_owner_id: str, access=None):
-    """
-    职责：按节点可见性把节点事件广播到合适的房间。
-    私密节点 → 只发焦点场主的 private 房间；共享节点 → 发送到 field 的 public/private + actor 房间。
-    """
-    owner_id = node.get('owner_id') or field_owner_id
-    is_share = bool(node.get('is_share'))
-
-    if not is_share:
-        await sm.emit(event, node, room=private_room(owner_id))
+    """节点事件只发当前组合的观测者房间，不再进入场级公共/私密房间。"""
+    owner_id, actor_id = _observer_target(access, field_owner_id, node)
+    room = observer_room(owner_id, actor_id)
+    if not room:
+        print(f'[Socket.IO隔离] {event} 缺少 owner_id/actor_id，拒绝广播')
         return
-
-    # 共享节点：本场公共房间必发；再按视角场的订阅情况补充
-    rooms = {public_room(owner_id), private_room(owner_id)}
-    rooms.add(public_room(field_owner_id))
-    for room in rooms:
-        await sm.emit(event, node, room=room)
+    await sm.emit(event, with_socket_route(node, owner_id, actor_id), room=room)
 
 
 async def emit_to_actor(event: str, payload: dict, actor_id, field_owner_id: str):
-    """职责：个性化事件只发给对应观察者房间（无身份时退回本场公共房间）。"""
-    if actor_id:
-        await sm.emit(event, payload, room=actor_room(actor_id))
-    else:
-        await sm.emit(event, payload, room=public_room(field_owner_id))
+    """个性化事件只发 owner_id + actor_id 组合；匿名连接不做公共回退。"""
+    room = observer_room(field_owner_id, actor_id)
+    if not room:
+        print(f'[Socket.IO隔离] {event} 缺少 owner_id/actor_id，拒绝广播')
+        return
+    await sm.emit(event, with_socket_route(payload, field_owner_id, actor_id), room=room)
 
 
-# --- Socket 逻辑：全量数据同步 ---
+# --- Socket 逻辑：连接时由 token 裁决身份并绑定组合房间 ---
 @sm.on('connect')
 async def handle_connect(sid, env):
-    # 从Socket.IO连接查询参数中获取owner_id和actor_id
     query_string = env.get('QUERY_STRING', '')
-    query_params = {}
-    if query_string:
-        from urllib.parse import parse_qs
-        parsed = parse_qs(query_string)
-        for key, value in parsed.items():
-            if value:
-                query_params[key] = value[0]
-    
+    from urllib.parse import parse_qs
+    parsed = parse_qs(query_string)
+    query_params = {key: value[0] for key, value in parsed.items() if value}
     owner_id = query_params.get('owner_id', 'default')
     actor_id = query_params.get('actor_id')
+    token = query_params.get('token') or query_params.get('auth_token') or ''
 
-    print(f"[Socket.IO连接] sid={sid}, owner_id={owner_id}, actor_id={actor_id}")
-
-    # 加入房间：本场公共房间；有身份再加个人房间（私密房间只在前端声明 owner 时加入）
-    await sm.enter_room(sid, public_room(owner_id))
-    if actor_id:
-        await sm.enter_room(sid, actor_room(actor_id))
-    if query_params.get('role') in ('owner', 'admin'):
-        await sm.enter_room(sid, private_room(owner_id))
-
-    # 【重要】这里不再把已有节点逐个 emit 成 node_created。
-    # 首屏数据由前端主动拉取 /api/v1/causal/history（3d_main.js / 2d_main.js 初始化），
-    # 而 node_created 在前端的语义是「拓扑新增」，会触发全量重绘。
-    # 若在此按节点数逐个推送，一次连接就会引发 N 次 /history 全量重载，
-    # 进而阻塞事件循环 → Socket.IO 心跳超时 → 自动重连 → 无限重绘。
-    print(f"[Socket.IO连接] sid={sid} 已加入房间，首屏数据交由 /history 拉取")
+    access = resolve_access(data={'token': token}, owner_id=owner_id, actor_id=actor_id)
+    owner_id, actor_id = access.owner_id, access.actor_id
+    SOCKET_IDENTITIES[sid] = {
+        'owner_id': owner_id,
+        'actor_id': actor_id,
+        'role': access.role,
+    }
+    room = observer_room(owner_id, actor_id)
+    if room:
+        await sm.enter_room(sid, room)
+    print(f'[Socket.IO连接] sid={sid}, owner_id={owner_id}, actor_id={actor_id}, role={access.role}, isolated={bool(room)}')
 
 
-# --- Socket 逻辑：声明身份（前端拿到 /auth/context 后调用，进入私密房间）---
 @sm.on('auth_join')
 async def handle_auth_join(sid, data):
-    """
-    职责：前端把服务端裁决后的角色回传，加入对应房间。
-    只接受服务端返回过的角色值（owner/admin 才进 private 房间），防止伪造。
-    """
-    data = data or {}
-    owner_id = (data.get('owner_id') or 'default')
-    actor_id = data.get('actor_id')
-    role = data.get('role')
-    print(f"[Socket.IO房间] sid={sid}, owner_id={owner_id}, actor_id={actor_id}, role={role}")
-    await sm.enter_room(sid, public_room(owner_id))
-    if actor_id:
-        await sm.enter_room(sid, actor_room(actor_id))
-    if role in ('owner', 'admin'):
-        await sm.enter_room(sid, private_room(owner_id))
+    """只使用 connect 时服务端裁决的身份，忽略客户端回传的身份和角色。"""
+    identity = SOCKET_IDENTITIES.get(sid)
+    if not identity:
+        return
+    room = observer_room(identity.get('owner_id'), identity.get('actor_id'))
+    if room:
+        await sm.enter_room(sid, room)
+    print(f"[Socket.IO房间] sid={sid}, owner_id={identity.get('owner_id')}, actor_id={identity.get('actor_id')}, role={identity.get('role')}")
+
+
+@sm.on('disconnect')
+async def handle_disconnect(sid):
+    SOCKET_IDENTITIES.pop(sid, None)
 
 
 # --- Socket 逻辑：巡航视觉同步（纯转发，不写数据库） ---
 @sm.on('cruise_step')
 async def handle_cruise_step(sid, data):
     """巡航跳跃：纯视觉广播，不做数据库写入"""
-    print(f"[因果巡航广播] sid={sid}, node_id={data.get('node_id')}, actor_id={data.get('actor_id')}, owner_id={data.get('owner_id')}")
-    await sm.emit('cruise_view', data)
+    identity = SOCKET_IDENTITIES.get(sid) or {}
+    owner_id, actor_id = identity.get('owner_id'), identity.get('actor_id')
+    print(f"[因果巡航广播] sid={sid}, node_id={data.get('node_id')}, actor_id={actor_id}, owner_id={owner_id}")
+    data = dict(data or {})
+    data['owner_id'], data['actor_id'] = owner_id, actor_id
+    await emit_to_actor('cruise_view', data, actor_id, owner_id)
 
 
 # 定义读取源文件的通用函数
@@ -2401,12 +2359,14 @@ async def owner_delete_all(data: dict, request: Request):
         print(f"[API 错误] 删除全部失败: {e}")
         return {"status": "error", "message": str(e)}
 
-    # 广播 field_deleted（全局广播，前端按 owner_id/actor_id 隔离）
-    await sm.emit('field_deleted', {
+    # 删场通知同样只发操作者当前的 owner_id + actor_id 组合房间。
+    await emit_to_actor('field_deleted', {
         "deleted_owner_id": owner_id,
+        "owner_id": owner_id,
+        "actor_id": access.actor_id,
         "affected_nodes": result.get("affected_nodes", []),
         "message": f"场 {owner_id} 已被删除，相关节点失去了与它的因果连线"
-    })
+    }, access.actor_id, owner_id)
 
     return {
         "status": "success",

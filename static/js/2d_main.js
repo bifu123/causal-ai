@@ -123,7 +123,8 @@ const socket = io({
     reconnectionDelay: 1000,
     query: {
         owner_id: new URLSearchParams(window.location.search).get('owner_id') || 'default',
-        actor_id: new URLSearchParams(window.location.search).get('actor_id') || ''
+        actor_id: new URLSearchParams(window.location.search).get('actor_id') || '',
+        token: resolvePageToken()
     }
 });
 
@@ -1444,7 +1445,16 @@ async function submitChildNode(parentIds) {
     closeChildModal();
 }
 
+function isCurrentObserverSocketMessage(data) {
+    if (!data || !currentActorId) return false;
+    const owner = data.socket_owner_id ?? data.owner_id ?? 'default';
+    const actor = data.socket_actor_id ?? data.actor_id ?? '';
+    return String(owner) === String(currentOwnerId || 'default')
+        && String(actor) === String(currentActorId);
+}
+
 socket.on('node_created', (node) => {
+    if (!isCurrentObserverSocketMessage(node)) return;
     // 检查owner_id是否匹配
     const nodeOwnerId = node.owner_id || 'default';
     if (nodeOwnerId === currentOwnerId) {
@@ -1455,6 +1465,7 @@ socket.on('node_created', (node) => {
 });
 
 socket.on('node_updated', (data) => {
+    if (!isCurrentObserverSocketMessage(data)) return;
     // 检查节点ID是否发生了变化（从old_node_id到new_node_id）
     // 服务器应该发送包含old_node_id和new_node_id的数据
     const oldNodeId = data.old_node_id;
@@ -1551,6 +1562,7 @@ socket.on('node_updated', (data) => {
 });
 
 socket.on('node_deleted', (data) => {
+    if (!isCurrentObserverSocketMessage(data)) return;
     const nodeId = data.node_id;
     
     // 跨场隔离：只处理同 owner_id / actor_id 的删除广播
@@ -1579,6 +1591,7 @@ socket.on('node_deleted', (data) => {
 
 // 场删除广播：本场被删则跳回 auth，他场受影响则重绘
 socket.on('field_deleted', (data) => {
+    if (!isCurrentObserverSocketMessage(data)) return;
     if (data.deleted_owner_id && data.deleted_owner_id === currentOwnerId) {
         alert('本场已被删除');
         window.location.href = '/auth';
@@ -1590,6 +1603,7 @@ socket.on('field_deleted', (data) => {
 
 // 巡航视觉同步：接收3D端巡航跳跃广播
 socket.on('cruise_view', (data) => {
+    if (!isCurrentObserverSocketMessage(data)) return;
     // 只响应同 actor/owner 的巡航广播
     if (currentActorId && data.actor_id !== currentActorId) return;
     if (currentOwnerId !== 'default' && data.owner_id !== currentOwnerId) return;
@@ -2159,6 +2173,7 @@ async function promoteChainWeights(nodeId) {
 
 // 修改Socket.IO事件处理以支持用户权重
 socket.on('node_updated', (data) => {
+    if (!isCurrentObserverSocketMessage(data)) return;
     // 检查节点ID是否发生了变化（从old_node_id到new_node_id）
     // 服务器应该发送包含old_node_id和new_node_id的数据
     const oldNodeId = data.old_node_id;

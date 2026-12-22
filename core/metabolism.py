@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, getcontext
 from dotenv import load_dotenv
 from core.database import db
+from core.socket_isolation import observer_room, with_socket_route
 from core.llm import get_lite_tuple
 
 # 设置Decimal精度为30位（支持18位小数+额外精度）
@@ -82,6 +83,16 @@ class MetabolismEngine:
         self.event_loss = int(os.getenv("EVENT_LOSS", 3000))  # 距上次访问时间（秒）大于此值，且权重为0，event_tuple为NULL
         self.xiang_forget_threshold = Decimal(os.getenv("XIANG_FORGET_THRESHOLD", "0.0"))  # "相"事件平均遗忘阈值
 
+    async def _emit_isolated(self, event, payload):
+        """后台任务也必须组合寻址；没有明确观测者上下文时禁止全局广播。"""
+        owner_id = (payload or {}).get('owner_id')
+        actor_id = (payload or {}).get('actor_id')
+        room = observer_room(owner_id, actor_id)
+        if not room:
+            print(f'[代谢广播隔离] {event} 无明确 owner_id/actor_id，跳过实时广播')
+            return
+        await self.sm.emit(event, with_socket_route(payload, owner_id, actor_id), room=room)
+
     async def run(self):
         """
         职责：启动异步代谢心脏
@@ -123,7 +134,7 @@ class MetabolismEngine:
             else:
                 db.update_children_to_null_previous(node_id)
             # 广播删除事件（带上 owner_id/actor_id，供前端跨场隔离）
-            await self.sm.emit('node_deleted', {
+            await self._emit_isolated('node_deleted', {
                 "node_id": node_id,
                 "owner_id": node.get('owner_id'),
                 "actor_id": node.get('actor_id'),
@@ -368,7 +379,7 @@ class MetabolismEngine:
                     "vision_level": 9
                 })
                 
-                await self.sm.emit('node_updated', {
+                await self._emit_isolated('node_updated', {
                     "node_id": node_id,
                     "survival_weight": 0.0,
                     "event_tuple": "",
@@ -391,7 +402,7 @@ class MetabolismEngine:
                             "survival_weight": new_weight
                         })
                         
-                        await self.sm.emit('node_updated', {
+                        await self._emit_isolated('node_updated', {
                             "node_id": node_id,
                             "survival_weight": new_weight
                         })
@@ -441,7 +452,7 @@ class MetabolismEngine:
                         "event_tuple": simplified_tuple
                     })
                     
-                    await self.sm.emit('node_updated', {
+                    await self._emit_isolated('node_updated', {
                         "node_id": node_id,
                         "survival_weight": new_weight,
                         "event_tuple": simplified_tuple[:100] + "[已提炼]" if len(simplified_tuple) > 100 else simplified_tuple
@@ -456,7 +467,7 @@ class MetabolismEngine:
                 })
                 
                 # 只广播权重变化，避免传输大量数据
-                await self.sm.emit('node_updated', {
+                await self._emit_isolated('node_updated', {
                     "node_id": node_id,
                     "survival_weight": new_weight
                 })
@@ -507,7 +518,7 @@ class MetabolismEngine:
             """, (node_id,))
         
         # 6. 广播更新事件
-        await self.sm.emit('node_updated', {
+        await self._emit_isolated('node_updated', {
             "node_id": node_id,
             "survival_weight": float(new_weight),
             "event_tuple": update_data.get("event_tuple", node.get('event_tuple', ''))[:100] + "..." if update_data.get("event_tuple") else node.get('event_tuple', '')

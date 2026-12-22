@@ -2650,11 +2650,20 @@ function updateNodeIncremental(data) {
     }
 }
 
+function isCurrentObserverSocketMessage(data) {
+    if (!data || !window.currentActorId) return false;
+    const owner = data.socket_owner_id ?? data.owner_id ?? 'default';
+    const actor = data.socket_actor_id ?? data.actor_id ?? '';
+    return String(owner) === String(window.currentOwnerId || 'default')
+        && String(actor) === String(window.currentActorId);
+}
+
 function initSocketHandlers() {
     if (!window.socket) return;
     
     // 监听望远镜变焦广播
     window.socket.on('horizon_updated', (data) => {
+        if (!isCurrentObserverSocketMessage(data)) return;
         const currentOwnerId = window.currentOwnerId || new URLSearchParams(window.location.search).get('owner_id') || 'default';
         const currentActorId = window.currentActorId || new URLSearchParams(window.location.search).get('actor_id');
         
@@ -2766,6 +2775,7 @@ function initSocketHandlers() {
         const currentOwner = new URLSearchParams(window.location.search).get('owner_id') || 'default';
         // 异场节点只有在已存在于视图中时才放行（与原逐条拦截语义一致）
         const accepted = batch.filter(d => {
+            if (!isCurrentObserverSocketMessage(d)) return false;
             if (!d) return false;
             if (d.owner_id && d.owner_id !== currentOwner && !__lookupNode(d.serial_id, d.node_id)) {
                 console.log(`[Socket.IO node_updated] 拦截(owner_id不匹配且不在缓存): ${d.node_id}`);
@@ -2779,6 +2789,7 @@ function initSocketHandlers() {
     }
 
     window.socket.on('node_updated', (data) => {
+        if (!isCurrentObserverSocketMessage(data)) return;
         if (!data) return;
         const key = String(data.node_id || data.serial_id || '');
         if (!key) return;
@@ -2799,6 +2810,8 @@ function initSocketHandlers() {
     // 批量事件（后端可选推送，进一步把 N 条广播压成 1 条）
     window.socket.on('nodes_updated', (arr) => {
         if (!Array.isArray(arr) || arr.length === 0) return;
+        arr = arr.filter(isCurrentObserverSocketMessage);
+        if (arr.length === 0) return;
         arr.forEach(d => {
             if (d && (d.node_id || d.serial_id)) {
                 __nodeUpdatedBuf.set(String(d.node_id || d.serial_id), d);
@@ -2811,6 +2824,7 @@ function initSocketHandlers() {
 
     
     window.socket.on('node_created', (data) => {
+        if (!isCurrentObserverSocketMessage(data)) return;
         const currentOwnerId = window.currentOwnerId || new URLSearchParams(window.location.search).get('owner_id') || 'default';
         const currentActorId = window.currentActorId || new URLSearchParams(window.location.search).get('actor_id');
         
@@ -2871,6 +2885,7 @@ function initSocketHandlers() {
     });
 
     window.socket.on('node_deleted', (data) => {
+        if (!isCurrentObserverSocketMessage(data)) return;
         const currentOwnerId = window.currentOwnerId || new URLSearchParams(window.location.search).get('owner_id') || 'default';
         const currentActorId = window.currentActorId || new URLSearchParams(window.location.search).get('actor_id');
         
@@ -2887,6 +2902,7 @@ function initSocketHandlers() {
 
     // 场删除广播：本场被删则跳回 auth，他场受影响则重绘
     window.socket.on('field_deleted', (data) => {
+        if (!isCurrentObserverSocketMessage(data)) return;
         const currentOwnerId = window.currentOwnerId || new URLSearchParams(window.location.search).get('owner_id') || 'default';
         if (data.deleted_owner_id && data.deleted_owner_id === currentOwnerId) {
             alert('本场已被删除');
@@ -2899,6 +2915,7 @@ function initSocketHandlers() {
 
     // 巡航视觉同步：接收其他客户端的巡航跳跃广播
     window.socket.on('cruise_view', (data) => {
+        if (!isCurrentObserverSocketMessage(data)) return;
         // 只响应同 actor/owner 的巡航广播
         if (window.currentActorId && data.actor_id !== window.currentActorId) return;
         if (window.currentOwnerId !== 'default' && data.owner_id !== window.currentOwnerId) return;

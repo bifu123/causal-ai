@@ -515,6 +515,7 @@
             query: {
                 owner_id: window.currentOwnerId,
                 actor_id: window.currentActorId || '',
+                token: new URLSearchParams(window.location.search).get('token') || '',
                 role: (window.ACCESS_SEED && window.ACCESS_SEED.role) || ''
             }
         });
