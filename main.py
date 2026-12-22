@@ -796,30 +796,30 @@ async def get_causal_history(request: Request, actor_id: str = None, owner_id: s
                     break
 
             if boss_node_id:
-                # 动态读取 .env 文件中的 MAX_EYES 配置
-                import os
-                env_config = {}
-                env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env')
-                if os.path.exists(env_path):
-                    with open(env_path, 'r', encoding='utf-8') as f:
-                        for line in f:
-                            line = line.strip()
-                            if line and not line.startswith('#') and '=' in line:
-                                key, val = line.split('=', 1)
-                                # 移除注释部分
-                                if '#' in val:
-                                    val = val.split('#')[0]
-                                env_config[key.strip()] = val.strip().strip('"').strip("'")
-                try:
-                    max_eyes = float(env_config.get("MAX_EYES", 30))
-                except ValueError:
-                    max_eyes = 30.0
+                # 刷新必须与滑杆同源：优先当前 owner+actor 的缓存，无缓存才回退 .env。
+                cache_key = f"{viewer}_{owner_id}" if viewer else None
+                cached_max_eyes = USER_MAX_EYES_CACHE.get(cache_key) if cache_key else None
+                max_eyes = cached_max_eyes if cached_max_eyes is not None else _env_max_eyes(30)
 
                 event_horizon_nodes = db.get_event_horizon(boss_node_id, max_eyes, owner_id, actor_id=viewer, owner_actor=access.master_actor_id)
                 # 视界也遵守可见性
                 event_horizon_ids = [
                     n['node_id'] for n in event_horizon_nodes if n.get('node_id') in visible_ids
                 ]
+                # 与 /click 同构：大股东视图的异场接触面也必须并入刷新后的视界。
+                horizon_cross_nodes = db.get_cross_field_contact_surface(
+                    owner_id=owner_id,
+                    actor_id=viewer,
+                    focal_node_id=boss_node_id,
+                    owner_actor=access.master_actor_id,
+                )
+                horizon_cross_nodes = sanitize_nodes(horizon_cross_nodes, access)
+                existing_horizon_ids = set(event_horizon_ids)
+                for cross_node in horizon_cross_nodes:
+                    cross_id = cross_node.get('node_id')
+                    if cross_id and cross_id not in existing_horizon_ids:
+                        event_horizon_ids.append(cross_id)
+                        existing_horizon_ids.add(cross_id)
                 print(f"[页面初始化] 检测到大股东节点 {boss_node_id} (用户: {viewer}, owner: {owner_id})，视界半径: {max_eyes}，视界内节点数: {len(event_horizon_ids)}")
 
         return {
