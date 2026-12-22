@@ -151,7 +151,11 @@ body::after {
     width: 2px;
     height: 190px;
     border-radius: 999px;
-    background: transparent;
+    background: linear-gradient(to top,
+        rgba(60, 140, 255, 0.9) 0%,
+        rgba(60, 140, 255, 0.9) var(--slider-percent, 30%),
+        rgba(255, 255, 255, 0.22) var(--slider-percent, 30%),
+        rgba(255, 255, 255, 0.22) 100%);
     border: none;
 }
 

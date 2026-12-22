@@ -1899,6 +1899,7 @@ async function promoteNodeWeight(node, maxEyes = null) {
         
         const data = await response.json();
         console.log(`[权重提升] API响应:`, data);
+        applyMaxEyesToSlider(data.max_eyes);
         applyShiObservation(data, shiVersion);
         
         if (data.status === 'success') {
@@ -2697,20 +2698,8 @@ function initSocketHandlers() {
 
         console.log(`[Socket.IO] 收到 horizon_updated 广播: max_eyes=${data.max_eyes}, 视界节点数=${data.event_horizon.length}`);
         
-        // 1. 更新 UI 滑块
-        const slider = document.getElementById('telescope-slider');
-        if (slider) {
-            slider.value = data.max_eyes;
-            // 直接计算百分比更新 reticle 和背景
-            const min = parseFloat(slider.min || '0');
-            const max = parseFloat(slider.max || '100');
-            const percent = ((data.max_eyes - min) / (max - min)) * 100;
-            const reticleThumb = document.getElementById('reticle-thumb');
-            if (reticleThumb) reticleThumb.style.left = percent + '%';
-            const reticleValue = document.getElementById('reticle-value-display');
-            if (reticleValue) reticleValue.textContent = Math.round(data.max_eyes).toString();
-            updateSliderBackground(slider);
-        }
+        // 1. 更新 UI 滑块（与 HTTP 同步路径共用同一实现）
+        applyMaxEyesToSlider(data.max_eyes);
 
         // 2. 更新本地视界集合
         currentBossNodeId = data.boss_node_id;
@@ -4351,11 +4340,32 @@ async function submitDeriveNode(tag, parentId) {
 /**
  * 更新滑杆背景渐变（科技蓝填充 + 微亮底色）
  */
+function applyMaxEyesToSlider(value) {
+    const numeric = Number(value);
+    const slider = document.getElementById('telescope-slider');
+    if (!slider || !Number.isFinite(numeric)) return false;
+
+    const min = parseFloat(slider.min || '0');
+    const max = parseFloat(slider.max || '100');
+    const current = Math.max(min, Math.min(max, numeric));
+    const percent = ((current - min) / (max - min)) * 100;
+
+    slider.value = String(current);
+    slider.style.setProperty('--slider-percent', `${percent}%`);
+    const reticleThumb = document.getElementById('reticle-thumb');
+    if (reticleThumb) reticleThumb.style.left = `${percent}%`;
+    const reticleValue = document.getElementById('reticle-value-display');
+    if (reticleValue) reticleValue.textContent = Math.round(current).toString();
+    updateSliderBackground(slider);
+    return true;
+}
+
 function updateSliderBackground(slider) {
     const min = parseFloat(slider.min || '0');
     const max = parseFloat(slider.max || '100');
     const val = parseFloat(slider.value);
     const percent = ((val - min) / (max - min)) * 100;
+    slider.style.setProperty('--slider-percent', `${percent}%`);
     slider.style.background = `linear-gradient(to top, rgba(60, 140, 255, 0.85) 0%, rgba(60, 140, 255, 0.85) ${percent}%, rgba(255, 255, 255, 0.25) ${percent}%, rgba(255, 255, 255, 0.25) 100%)`;
 }
 function initTelescopeSlider() {
@@ -4371,6 +4381,7 @@ function initTelescopeSlider() {
         const max = parseFloat(slider.max || '100');
         const current = Math.max(min, Math.min(max, parseFloat(value || min)));
         const percent = ((current - min) / (max - min)) * 100;
+        slider.style.setProperty('--slider-percent', `${percent}%`);
 
         if (reticleValue) {
             reticleValue.textContent = Math.round(current).toString();
@@ -5688,6 +5699,7 @@ window.addEventListener('load', () => {
             });
 
             const data = await response.json();
+            applyMaxEyesToSlider(data.max_eyes);
             applyShiObservation(data, shiVersion);
 
             if (data.status === 'success') {

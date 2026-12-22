@@ -574,6 +574,7 @@ async def update_node(update_data: dict, request: Request):
                 "next_ids": links.get('next_ids', []),
                 "actor_id": copy_actor,
                 "owner_id": owner_id,
+                "max_eyes": max_eyes,
                 "access": access.to_public(),
             }
 
@@ -1310,6 +1311,7 @@ async def handle_node_click(request: Request):
                 "updated_count": 0,
                 "actor_id": None,
                 "owner_id": owner_id,
+                "max_eyes": max_eyes,
                 "access": access.to_public(),
                 "event_horizon": event_horizon_ids,
                 "event_horizon_details": event_horizon_nodes,
@@ -1325,6 +1327,7 @@ async def handle_node_click(request: Request):
                 "message": f"节点 {node_id} 信息已获取",
                 "data": node,
                 "updated_count": 0,
+                "max_eyes": max_eyes,
                 "event_horizon": event_horizon_ids,
                 "event_horizon_details": event_horizon_nodes,
                 **shi_horizon_fields,
@@ -1439,6 +1442,7 @@ async def handle_node_click(request: Request):
             "updated_count": len(updated_nodes),
             "actor_id": actor_id,
             "owner_id": owner_id,
+            "max_eyes": max_eyes,
             "access": access.to_public(),
             "event_horizon": event_horizon_ids,
             "event_horizon_details": event_horizon_nodes,
