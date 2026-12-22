@@ -37,6 +37,29 @@ def _env_max_eyes(default=30.0):
     except (TypeError, ValueError, OSError):
         return float(default)
 
+def _preferred_max_eyes(owner_id, actor_id):
+    """统一取值：内存缓存 → 数据库持久化设置 → .env 默认值。"""
+    if actor_id:
+        cache_key = f"{actor_id}_{owner_id}"
+        cached = USER_MAX_EYES_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+        persisted = db.get_user_view_max_eyes(owner_id, actor_id)
+        if persisted is not None:
+            USER_MAX_EYES_CACHE[cache_key] = persisted
+            return persisted
+    return _env_max_eyes(30)
+
+
+def _remember_max_eyes(owner_id, actor_id, value):
+    """写入内存与数据库；同一组合身份后续点击、刷新和重启共用。"""
+    if not actor_id:
+        return
+    value = float(value)
+    USER_MAX_EYES_CACHE[f"{actor_id}_{owner_id}"] = value
+    db.set_user_view_max_eyes(owner_id, actor_id, value)
+
+
 # 目录配置 - 使用当前工作目录，因为文件可能在 symbolic link 或不同位置
 # 首先尝试使用当前工作目录
 CURRENT_DIR = os.getcwd()
@@ -179,15 +202,8 @@ async def get_3d_visualization(request: Request):
     # 页面内不再传播 token：只留权限结论
     safe_actor_id = access.actor_id or ""
 
-    # 优先从全局缓存中获取该用户对该星空的 max_eyes 设置
-    cache_key = f"{safe_actor_id}_{owner_id}" if safe_actor_id else None
-    max_eyes = USER_MAX_EYES_CACHE.get(cache_key) if cache_key else None
-    
-    # 如果缓存中没有，则回退到 .env 配置
-    if max_eyes is None:
-        from dotenv import dotenv_values
-        env_config = dotenv_values(".env")
-        max_eyes = env_config.get("MAX_EYES", 30)
+    # 首屏与 /history、/click、/horizon 共用同一个持久化取值入口。
+    max_eyes = _preferred_max_eyes(owner_id, safe_actor_id)
         
     return templates.TemplateResponse(
         request=request,
@@ -797,9 +813,7 @@ async def get_causal_history(request: Request, actor_id: str = None, owner_id: s
 
             if boss_node_id:
                 # 刷新必须与滑杆同源：优先当前 owner+actor 的缓存，无缓存才回退 .env。
-                cache_key = f"{viewer}_{owner_id}" if viewer else None
-                cached_max_eyes = USER_MAX_EYES_CACHE.get(cache_key) if cache_key else None
-                max_eyes = cached_max_eyes if cached_max_eyes is not None else _env_max_eyes(30)
+                max_eyes = _preferred_max_eyes(owner_id, viewer)
 
                 event_horizon_nodes = db.get_event_horizon(boss_node_id, max_eyes, owner_id, actor_id=viewer, owner_actor=access.master_actor_id)
                 # 视界也遵守可见性
@@ -831,7 +845,7 @@ async def get_causal_history(request: Request, actor_id: str = None, owner_id: s
             "access": access.to_public(),
             "boss_node_id": boss_node_id,
             "event_horizon": event_horizon_ids,
-            "current_max_eyes": USER_MAX_EYES_CACHE.get(f"{viewer}_{owner_id}") if viewer else None
+            "current_max_eyes": _preferred_max_eyes(owner_id, viewer) if viewer else None
         }
     
     except Exception as e:
@@ -1195,19 +1209,16 @@ async def handle_node_click(request: Request):
         from dotenv import dotenv_values
         env_config = dotenv_values(".env")
         
-        # 优先使用请求中传入的 max_eyes，如果为 None 则回退到 .env 中的配置
+        # 显式参数优先并持久化；未传或参数无效时使用该组合身份的既有设置。
         req_max_eyes = click_data.get('max_eyes')
         if req_max_eyes is not None:
             try:
                 max_eyes = float(req_max_eyes)
-                # 缓存用户设置的 max_eyes，绑定 actor_id 和 owner_id
-                if actor_id:
-                    cache_key = f"{actor_id}_{owner_id}"
-                    USER_MAX_EYES_CACHE[cache_key] = max_eyes
+                _remember_max_eyes(owner_id, actor_id, max_eyes)
             except (ValueError, TypeError):
-                max_eyes = float(env_config.get("MAX_EYES", 30))
+                max_eyes = _preferred_max_eyes(owner_id, actor_id)
         else:
-            max_eyes = float(env_config.get("MAX_EYES", 30))
+            max_eyes = _preferred_max_eyes(owner_id, actor_id)
             
         horizon_show_links = env_config.get("HORIZON_DETAIL", "0") == "1"
         
@@ -1567,18 +1578,11 @@ async def get_current_event_horizon(request: Request):
         if req_max_eyes is not None:
             try:
                 max_eyes = float(req_max_eyes)
-                if actor_id:
-                    cache_key = f"{actor_id}_{owner_id}"
-                    USER_MAX_EYES_CACHE[cache_key] = max_eyes
+                _remember_max_eyes(owner_id, actor_id, max_eyes)
             except (ValueError, TypeError):
-                max_eyes = float(env_config.get("MAX_EYES", 30))
+                max_eyes = _preferred_max_eyes(owner_id, actor_id)
         else:
-            cache_key = f"{actor_id}_{owner_id}" if actor_id else None
-            cached_max_eyes = USER_MAX_EYES_CACHE.get(cache_key) if cache_key else None
-            if cached_max_eyes is not None:
-                max_eyes = cached_max_eyes
-            else:
-                max_eyes = float(env_config.get("MAX_EYES", 30))
+            max_eyes = _preferred_max_eyes(owner_id, actor_id)
 
         print(f"[事件视界] 大股东节点: {boss_node_id} (serial_id: {boss_serial_id}), actor_id: {actor_id}, owner_id: {owner_id}, max_eyes: {max_eyes}")
 

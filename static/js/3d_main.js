@@ -2050,6 +2050,9 @@ async function fetchAndRenderGraph(options) {
         
         if (res.status === 'success' && Array.isArray(res.data)) {
             console.log(`[数据加载] 成功加载 ${res.data.length} 个节点，owner_id: ${ownerId}`);
+            if (res.current_max_eyes !== null && res.current_max_eyes !== undefined) {
+                applyMaxEyesToSlider(res.current_max_eyes);
+            }
             
             // 【平滑重载】沿用上一帧的坐标 / 速度 / 锁定，避免每次重载都从 NaN 重新布局
             const prevById = new Map();

@@ -105,6 +105,17 @@ class CausalDatabase:
                 );
             """)
             
+            # 观测者视图设置：服务重启后仍保留望远镜半径。
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS ains_user_view_settings (
+                    owner_id VARCHAR(128) NOT NULL,
+                    actor_id VARCHAR(255) NOT NULL,
+                    max_eyes DOUBLE PRECISION NOT NULL,
+                    updated_at TIMESTAMPTZ DEFAULT now(),
+                    PRIMARY KEY (owner_id, actor_id)
+                );
+            """)
+
             # 确保所有列都存在（兼容旧版本）
             try:
                 cur.execute("""
@@ -1308,6 +1319,37 @@ class CausalDatabase:
                     "has_parent": row["parent_id"] is not None,
                 }
         return result
+
+    def get_user_view_max_eyes(self, owner_id: str, actor_id: str):
+        """读取持久化的观测者望远镜值；未设置时返回 None。"""
+        if not owner_id or not actor_id:
+            return None
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute(
+                    "SELECT max_eyes FROM ains_user_view_settings WHERE owner_id = %s AND actor_id = %s",
+                    (owner_id, actor_id),
+                )
+                row = cur.fetchone()
+                return float(row[0]) if row and row[0] is not None else None
+        except Exception as e:
+            print(f"[视图设置] 读取失败 owner={owner_id}, actor={actor_id}: {e}")
+            return None
+
+    def set_user_view_max_eyes(self, owner_id: str, actor_id: str, max_eyes: float):
+        """持久化观测者望远镜值，覆盖同一 owner+actor 的旧值。"""
+        if not owner_id or not actor_id:
+            return
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute("""
+                    INSERT INTO ains_user_view_settings (owner_id, actor_id, max_eyes, updated_at)
+                    VALUES (%s, %s, %s, now())
+                    ON CONFLICT (owner_id, actor_id)
+                    DO UPDATE SET max_eyes = EXCLUDED.max_eyes, updated_at = now()
+                """, (owner_id, actor_id, float(max_eyes)))
+        except Exception as e:
+            print(f"[视图设置] 写入失败 owner={owner_id}, actor={actor_id}: {e}")
 
     def set_user_weight(self, actor_id: str, serial_id: int, weight: float, parent_id: str = None):
         """
